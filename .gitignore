@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local settings
+.env
+
+# PlatformIO (laboratory work 4)
+.pio/
+.vscode/.browse*
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+
+# Working materials that are not submitted: report drafts, diagram sources, PDFs, videos
+_work/
+*.pdf
+*.docx
+*.pptx
+*.mp4
+*.zip
