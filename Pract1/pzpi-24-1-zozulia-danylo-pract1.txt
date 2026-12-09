@@ -1,0 +1,499 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра програмної інженерії
+
+ЗВІТ
+з практичного заняття №1
+з дисципліни «Аналіз та рефакторинг коду програмного забезпечення»
+
+на тему:
+«Основні рекомендації написання коду
+для мови програмування SQL»
+
+Виконав:                                Перевірив:
+здоб. гр. ПЗПІ-24-1                     доцент кафедри ПІ
+Зозуля Д.О.                             Лещинський В.О.
+
+Харків 2026
+
+1 МЕТА РОБОТИ
+
+Ознайомитися з основними рекомендаціями щодо оформлення та написання коду мовою SQL, навчитися застосовувати їх для покращення читабельності, надійності й підтримуваності запитів, а також підготувати та представити доповідь на тему «Основні рекомендації написання коду для мови програмування SQL» у вигляді презентації.
+
+2 ВИСНОВКИ
+
+Під час виконання практичної роботи було розглянуто основні рекомендації з оформлення коду мовою SQL на основі SQL Style Guide С. Холівелла, SQL Style Guide компанії Mozilla та правил лінтера SQLFluff. Досліджено правила щодо регістру ключових слів, іменування таблиць і стовпців у стилі snake_case, вирівнювання кореневих ключових слів, явного переліку стовпців замість SELECT *, явних з’єднань JOIN, змістовних псевдонімів із ключовим словом AS, використання CTE замість вкладених підзапитів, коректної роботи з NULL, параметризованих запитів, а також оформлення DDL з коментарями та обмеженнями цілісності.
+
+Для кожної рекомендації наведено приклади коду «до» та «після» на основі бази даних інтернет-магазину. Встановлено, що оскільки SQL нечутливий до регістру та форматування, єдиний стиль коду є домовленістю команди, яка суттєво підвищує читабельність запитів, спрощує рецензування змін і запобігає типовим помилкам: декартовому добутку через забуту умову з’єднання, втраті рядків під час порівняння з NULL та SQL-ін’єкціям. Перевірку більшості правил доцільно автоматизувати за допомогою SQLFluff, підключивши його до хуків pre-commit та CI.
+
+За результатами роботи підготовлено презентацію, слайди якої наведено в додатку А.
+
+ДОДАТОК А
+Слайди презентації
+
+Рисунок А.1 – Слайд 1
+
+    ХНУРЕ · КАФЕДРА ПРОГРАМНОЇ ІНЖЕНЕРІЇ
+    «Аналіз та рефакторинг коду програмного забезпечення»
+    Правила оформлення
+    програмного коду
+
+    Мова SQL: рекомендації SQL Style Guide, Mozilla SQL Style Guide і правила SQLFluff на прикладі бази даних інтернет-магазину
+    Зозуля Данило
+    група ПЗПІ-24-1 · Харків 2026
+    SQL
+
+    style.sql
+    SELECT
+        readability,
+        consistency
+    FROM team_rules
+    WHERE is_explicit;
+
+Рисунок А.2 – Слайд 2
+
+    ЗМІСТ
+    План доповіді
+
+    01
+    Чому стиль важливий у SQL
+
+    02
+    Регістр ключових слів
+
+    03
+    Іменування об'єктів БД
+
+    04
+    Вирівнювання та відступи
+
+    05
+    Явний перелік стовпців
+
+    06
+    Явні JOIN
+
+    07
+    Псевдоніми з AS
+
+    08
+    CTE замість вкладених запитів
+
+    09
+    Робота з NULL
+
+    10
+    Параметризовані запити
+
+    11
+    Коментарі й обмеження в DDL
+
+    12
+    SQLFluff, висновки, джерела
+
+Рисунок А.3 – Слайд 3
+
+    ВСТУП
+    SQL: стиль
+
+    ■  SQL нечутливий до регістру та пробілів: select, Select і SELECT - один і той самий запит
+    ■  Запити живуть роками в міграціях, звітах і коді застосунку - їх читають аналітики, DBA, рецензенти
+    ■  Mozilla: «When choosing between explicit or implicit syntax, prefer explicit»
+    ■  Єдиного офіційного стандарту оформлення немає, тож команда обирає guide і дотримується його
+    ОСНОВА ДОПОВІДІ
+
+    SQL Style Guide
+    С. Холівелл: регістр, імена, псевдоніми
+
+    Mozilla SQL Style Guide
+    явність, вирівнювання, CTE
+
+    SQLFluff
+    лінтер і автоформатер SQL
+
+    UPPER
+    ключові слова SELECT, FROM, WHERE
+
+    snake_case
+    імена таблиць і стовпців
+
+    1 пункт
+    на рядок: стовпці, умови, з'єднання
+
+    0 × SELECT *
+    у коді, що йде в продакшн
+
+Рисунок А.4 – Слайд 4
+
+    ПРАВИЛО 01
+    Ключові слова - верхнім регістром
+
+    за: SQL Style Guide: Reserved words & Mozilla: Reserved Words
+
+    ДО
+    queries/paid_orders_report.sql
+    select customerName, Count(*) cnt
+    from Orders
+    Where status = 'paid'
+    group By customerName;
+
+    ПІСЛЯ
+    queries/paid_orders_report.sql
+    SELECT
+        customer_name,
+        COUNT(*) AS paid_orders
+    FROM orders
+    WHERE status = 'paid'
+    GROUP BY customer_name;
+
+    Чому це важливо.  Верхній регістр відділяє синтаксис мови від імен і даних - каркас запиту видно з першого погляду, а змішаний регістр (Count, Where) виглядає як помилка.
+
+Рисунок А.5 – Слайд 5
+
+    ПРАВИЛО 02
+    Іменування: snake_case, без префіксів
+
+    за: SQL Style Guide: Naming conventions & Mozilla: Variable Names
+
+    ДО
+    CREATE TABLE tblOrder (
+        ID      INT,
+        CustID  INT,
+        "Order Date" DATE,
+        sum     NUMERIC(10, 2),
+        status_ VARCHAR(20)
+    );
+
+    ПІСЛЯ
+    schema/001_create_orders.sql
+    CREATE TABLE orders (
+        order_id    INTEGER,
+        customer_id INTEGER,
+        order_date  DATE,
+        order_total NUMERIC(10, 2),
+        status      VARCHAR(20)
+    );
+
+    Що змінилось.  Без префікса tbl, camelCase і лапок; не зарезервоване слово (sum); ім'я не закінчується на «_»; однакові суфікси _id, _date, _total для однакових за змістом стовпців.
+
+Рисунок А.6 – Слайд 6
+
+    ПРАВИЛО 03
+    Вирівнювання: один пункт - один рядок
+
+    за: Mozilla: Left Align Root Keywords, Code Blocks, Commas, Boolean
+
+    ДО
+    SELECT customer_id, first_name, last_name,
+      email, city FROM customers WHERE
+      is_active = TRUE AND (city =
+      'Kharkiv' OR city = 'Kyiv') ORDER
+      BY last_name;
+
+    ПІСЛЯ
+    queries/active_customers.sql
+    SELECT
+        customer_id,
+        first_name,
+        last_name,
+        email,
+        city
+    FROM customers
+    WHERE
+        is_active = TRUE
+        AND city IN ('Kharkiv', 'Kyiv')
+    ORDER BY last_name;
+
+    Чому це важливо.  Кореневі ключові слова з одного стовпчика, коми в кінці рядка, AND/OR на початку - diff у Git показує рівно той стовпець чи умову, що змінились.
+
+Рисунок А.7 – Слайд 7
+
+    ПРАВИЛО 04
+    Явний перелік стовпців замість SELECT *
+
+    за: Mozilla: Be Explicit & SQLFluff AM04
+
+    ДО
+    jobs/archive_orders.sql
+    INSERT INTO order_archive
+    SELECT *
+    FROM orders
+    WHERE order_date < '2025-01-01';
+
+    ПІСЛЯ
+    jobs/archive_orders.sql
+    INSERT INTO order_archive (order_id, customer_id, order_date, order_total)
+    SELECT
+        order_id,
+        customer_id,
+        order_date,
+        order_total
+    FROM orders
+    WHERE order_date < DATE '2025-01-01';
+
+    Чому це важливо.  Після додавання стовпця в orders запит із * або впаде, або мовчки запише дані не в ті стовпці; до того ж * тягне зайві дані з диска й мережею.
+
+Рисунок А.8 – Слайд 8
+
+    ПРАВИЛО 05
+    Явні JOIN замість з'єднання через кому
+
+    за: Mozilla: Joins & Join Conditions · SQLFluff AM05
+
+    ДО
+    SELECT c.first_name, o.order_id,
+           o.order_total
+    FROM customers c, orders o
+    WHERE c.customer_id = o.customer_id
+      AND o.status = 'paid';
+
+    ПІСЛЯ
+    queries/paid_orders_by_customer.sql
+    SELECT
+        c.first_name,
+        o.order_id,
+        o.order_total
+    FROM customers AS c
+    INNER JOIN orders AS o
+        ON c.customer_id = o.customer_id
+    WHERE o.status = 'paid';
+
+    Чому це важливо.  Умова з'єднання стоїть у ON окремо від фільтрів WHERE; забута умова в «комовому» з'єднанні непомітно дає декартів добуток.
+
+Рисунок А.9 – Слайд 9
+
+    ПРАВИЛО 06
+    Змістовні псевдоніми з явним AS
+
+    за: SQL Style Guide: Aliasing or correlations & Mozilla: Aliases
+
+    ДО
+    queries/order_lines.sql
+    SELECT a.product_name, b.quantity * b.unit_price total
+    FROM products a
+    JOIN order_items b ON a.product_id = b.product_id;
+
+    ПІСЛЯ
+    queries/order_lines.sql
+    SELECT
+        p.product_name,
+        oi.quantity * oi.unit_price AS line_total
+    FROM products AS p
+    INNER JOIN order_items AS oi
+        ON p.product_id = oi.product_id;
+
+    Чому це важливо.  Holywell радить будувати псевдонім із перших літер слів (order_items → oi). Псевдоніми a, b, c нічого не кажуть, а «total» без AS легко сплутати з пропущеною комою.
+
+Рисунок А.10 – Слайд 10
+
+    ПРАВИЛО 07
+    CTE (WITH) замість вкладених підзапитів
+
+    за: Mozilla: Nested Queries
+
+    ДО
+    SELECT customer_id, total_spent
+    FROM (
+        SELECT customer_id,
+               SUM(order_total) AS total_spent
+        FROM (
+            SELECT *
+            FROM orders
+            WHERE status = 'paid'
+        ) AS t1
+        GROUP BY customer_id
+    ) AS t2
+    WHERE total_spent > 10000;
+
+    ПІСЛЯ
+    reports/top_customers.sql
+    WITH paid_orders AS (
+        SELECT
+            customer_id,
+            order_total
+        FROM orders
+        WHERE status = 'paid'
+    ),
+    customer_spending AS (
+        SELECT
+            customer_id,
+            SUM(order_total) AS total_spent
+        FROM paid_orders
+        GROUP BY customer_id
+    )
+    SELECT
+        customer_id,
+        total_spent
+    FROM customer_spending
+    WHERE total_spent > 10000;
+
+Рисунок А.11 – Слайд 11
+
+    ПРАВИЛО 08
+    NULL: IS NULL і NOT EXISTS
+
+    за: PostgreSQL Docs: Comparison Operators · SQLFluff CV05
+
+    ДО
+    SELECT customer_id
+    FROM customers
+    WHERE email = NULL;  -- завжди 0 рядків
+
+    SELECT customer_id
+    FROM customers
+    WHERE customer_id NOT IN (
+        SELECT customer_id
+        FROM orders  -- є NULL → 0 рядків
+    );
+
+    ПІСЛЯ
+    queries/customers_without_orders.sql
+    SELECT customer_id
+    FROM customers
+    WHERE email IS NULL;
+
+    SELECT c.customer_id
+    FROM customers AS c
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM orders AS o
+        WHERE o.customer_id = c.customer_id
+    );
+
+    Чому це важливо.  Порівняння з NULL через «=» дає UNKNOWN, а не TRUE, тому рядки не повертаються; NOT IN з NULL у підзапиті «з'їдає» весь результат, NOT EXISTS - ні.
+
+Рисунок А.12 – Слайд 12
+
+    ПРАВИЛО 09
+    Параметризовані запити замість конкатенації
+
+    за: OWASP: SQL Injection Prevention Cheat Sheet
+
+    ДО
+    app/repositories/orders.py
+    query = "SELECT order_id, order_total FROM orders " \
+            "WHERE customer_id = " + customer_id
+    cursor.execute(query)  # customer_id = "1 OR 1=1" → усі замовлення
+
+    ПІСЛЯ
+    app/repositories/orders.py
+    query = """
+        SELECT
+            order_id,
+            order_total
+        FROM orders
+        WHERE customer_id = %s
+    """
+    cursor.execute(query, (customer_id,))
+
+    Чому це важливо.  Значення передається драйверу окремо від тексту запиту, тож рядок «1 OR 1=1» лишається даними, а не кодом. Текст запиту теж оформлюємо за тими самими правилами.
+
+Рисунок А.13 – Слайд 13
+
+    ПРАВИЛО 10
+    Коментар пояснює «чому»
+
+    за: SQL Style Guide: Comments, Constraints and keys
+
+    ДО
+    schema/002_create_order_items.sql
+    CREATE TABLE order_items (
+        order_id INTEGER,
+        product_id INTEGER,
+        quantity INTEGER,  -- кількість
+        unit_price NUMERIC(10, 2)
+    );
+
+    ПІСЛЯ
+    schema/002_create_order_items.sql
+    /* Ціна копіюється з products у момент покупки,
+       щоб зміна прайсу не змінювала старі замовлення. */
+    CREATE TABLE order_items (
+        order_id   INTEGER        NOT NULL REFERENCES orders (order_id),
+        product_id INTEGER        NOT NULL REFERENCES products (product_id),
+        quantity   INTEGER        NOT NULL,
+        unit_price NUMERIC(10, 2) NOT NULL,
+        PRIMARY KEY (order_id, product_id),
+        CONSTRAINT order_items_quantity_positive CHECK (quantity > 0)
+    );
+
+Рисунок А.14 – Слайд 14
+
+    ІНСТРУМЕНТИ
+    Автоматична перевірка: SQLFluff
+
+    за: SQLFluff: Rules Reference
+    ПРАВИЛА, ЩО ПОКРИВАЮТЬ ЦЮ ДОПОВІДЬ
+    CP01
+    ключові слова в одному регістрі
+
+    AL01
+    явний AS для псевдонімів таблиць
+
+    AM04
+    невідома кількість стовпців (SELECT *)
+
+    AM05
+    тип JOIN вказано явно
+
+    CV05
+    порівняння з NULL через IS / IS NOT
+
+    LT01–LT14
+    пробіли, відступи, довжина рядка
+
+    .sqlfluff
+    [sqlfluff]
+    dialect = postgres
+    max_line_length = 80
+
+    [sqlfluff:rules:capitalisation.keywords]
+    capitalisation_policy = upper
+
+    термінал
+    $ sqlfluff lint queries/
+    L:   1 | P:   1 | CP01 | Keywords must be
+                             consistently upper case.
+    $ sqlfluff fix queries/
+
+    Як вбудувати.  Хук pre-commit запускає sqlfluff lint перед кожним комітом, а той самий крок у CI не пропускає запити, що порушують домовленості команди.
+
+Рисунок А.15 – Слайд 15
+
+    ПІДСУМКИ
+    Висновки
+
+    1
+    SQL нечутливий до оформлення, тож стиль - це домовленість команди, а не вимога СУБД
+
+    2
+    Явність понад усе: перелік стовпців, тип JOIN, AS та IS NULL прибирають цілі класи помилок
+
+    3
+    CTE та змістовні імена перетворюють довгий запит на читабельний конвеєр кроків
+
+    4
+    Більшість правил SQLFluff перевіряє автоматично, а sqlfluff fix частину виправляє сам
+
+    Інструменти:  sqlfluff lint · sqlfluff fix · pre-commit · EXPLAIN
+
+Рисунок А.16 – Слайд 16
+
+    ЛІТЕРАТУРА
+    Список використаних джерел
+
+    1
+    Holywell S. SQL Style Guide. URL: https://www.sqlstyle.guide/
+    2
+    Mozilla. SQL Style Guide. URL: https://docs.telemetry.mozilla.org/concepts/sql_style.html
+    3
+    SQLFluff. Rules Reference. URL: https://docs.sqlfluff.com/en/stable/reference/rules.html
+    4
+    PostgreSQL Documentation. Comparison Functions and Operators. URL: https://www.postgresql.org/docs/current/functions-comparison.html
+    5
+    OWASP. SQL Injection Prevention Cheat Sheet. URL: https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+    6
+    Celko J. Joe Celko's SQL Programming Style. San Francisco : Morgan Kaufmann, 2005. 272 p.
+    7
+    Martin R. C. Clean Code: A Handbook of Agile Software Craftsmanship. Upper Saddle River : Prentice Hall, 2008. 464 p.
