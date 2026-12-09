@@ -1,0 +1,392 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра програмної інженерії
+
+ЗВІТ
+з практичного заняття №2
+з дисципліни «Аналіз та рефакторинг коду програмного забезпечення»
+
+на тему:
+«Методи рефакторингу коду
+програмного забезпечення»
+
+Виконав:                                Перевірив:
+здоб. гр. ПЗПІ-24-1                     доцент кафедри ПІ
+Зозуля Д.О.                             Лещинський В.О.
+
+Харків 2026
+
+1 МЕТА РОБОТИ
+
+Ознайомитися з основними методами рефакторингу коду програмного забезпечення, описаними в книзі Р. Мартіна «Чистий код: створення і рефакторинг за допомогою AGILE», обрати три з них, навчитися застосовувати їх до коду мовою SQL, а також підготувати та представити доповідь на тему «Методи рефакторингу коду програмного забезпечення» у вигляді презентації.
+
+2 ВИСНОВКИ
+
+Під час виконання практичної роботи було розглянуто три методи рефакторингу з книги Р. Мартіна «Чистий код»: виділення функції (розділ «Функції», евристики G5 та G30), інкапсуляцію умов (евристики G19 та G28) і заміну магічних чисел іменованими константами (евристика G25). Кожен метод застосовано до запитів бази даних інтернет-магазину з наведенням коду до та після рефакторингу.
+
+Встановлено, що хоча книга орієнтована на об’єктно-орієнтовані мови, її методи природно переносяться на SQL: роль функцій відіграють представлення (VIEW) та загальні табличні вирази (CTE), пояснювальних змінних — іменовані стовпці-прапорці, а іменованих констант — типи ENUM і таблиці бізнес-правил. Виділення спільної логіки у VIEW усуває дублювання між звітами, інкапсуляція умов робить фільтр зрозумілим без коментарів, а відмова від магічних чисел дає змогу змінювати бізнес-правила без правки коду запитів.
+
+Показано, що незмінність поведінки після рефакторингу SQL-запиту можна перевірити, порівнявши результати старої та нової версії за допомогою оператора EXCEPT в обидва боки. За результатами роботи підготовлено презентацію, слайди якої наведено в додатку А.
+
+ДОДАТОК А
+Слайди презентації
+
+Рисунок А.1 – Слайд 1
+
+    ХНУРЕ · КАФЕДРА ПРОГРАМНОЇ ІНЖЕНЕРІЇ
+    «Аналіз та рефакторинг коду програмного забезпечення»
+    Методи рефакторингу
+    коду ПЗ
+
+    Три методи з книги Р. Мартіна «Чистий код» у застосуванні до SQL на прикладі бази даних інтернет-магазину
+    Зозуля Данило
+    група ПЗПІ-24-1 · Харків 2026
+    SQL
+
+    refactor.sql
+    SELECT
+        clean_code
+    FROM refactoring;
+
+Рисунок А.2 – Слайд 2
+
+    ЗМІСТ
+    План доповіді
+
+    01
+    Що таке рефакторинг   і чому його роблять маленькими кроками
+
+    02
+    Метод 1. Виділення функції   повторюваний фрагмент → VIEW
+
+    03
+    Метод 2. Інкапсуляція умов   складна умова → іменовані прапорці
+
+    04
+    Метод 3. Іменовані константи   магічні числа → таблиця правил і ENUM
+
+    05
+    Перевірка результату   як переконатися, що нічого не зламалось
+
+    06
+    Висновки та джерела
+
+Рисунок А.3 – Слайд 3
+
+    ВСТУП
+    Рефакторинг: змінюємо форму, а не результат
+
+    ■  Рефакторинг - зміна внутрішньої структури коду без зміни його зовнішньої поведінки
+    ■  Для SQL «поведінка» - це набір рядків, який повертає запит, тож його легко перевірити
+    ■  Мартін радить діяти маленькими кроками й після кожного переконуватися, що все працює
+    ■  Правило бойскаута: залишай код чистішим, ніж він був, коли ти його відкрив
+    ОБРАНІ МЕТОДИ
+
+    Виділення функції
+    гл. 3 «Функції», G5, G30
+
+    Інкапсуляція умов
+    евристики G19, G28
+
+    Іменовані константи
+    евристика G25
+
+    1 запит
+    тепер живе в одному місці замість двох копій
+
+    3 прапорці
+    is_long_term, is_frequent_buyer, is_big_spender
+
+    0 магічних чисел
+    статуси й пороги мають імена
+
+    0 рядків
+    у різниці EXCEPT: результат не змінився
+
+Рисунок А.4 – Слайд 4
+
+    МЕТОД 1 · СУТЬ
+    Виділення функції (Extract Function)
+
+    за: Р. Мартін «Чистий код», гл. 3 «Функції»; G5 «Дублювання», G30
+
+    ІДЕЯ МЕТОДУ
+    Функція має робити одну справу, а однакова логіка - жити в одному місці. У SQL роль функції відіграє представлення (VIEW) або SQL-функція.
+    ОЗНАКИ, ЩО ЧАС РЕФАКТОРИТИ SQL
+    ■  той самий JOIN і WHERE скопійовано в кілька звітів
+    ■  зміну бізнес-правила доводиться вносити в кількох файлах
+    ■  запит робить одразу дві справи: готує дані й агрегує їх
+    КРОКИ
+    1
+    Знайти фрагмент, який повторюється або виконує окрему задачу
+
+    2
+    Винести його у VIEW зі змістовною назвою
+
+    3
+    Замінити копії у звітах на звернення до VIEW
+
+    4
+    Порівняти результати до і після (слайд 10)
+
+Рисунок А.5 – Слайд 5
+
+    МЕТОД 01
+    Виділення функції: спільна логіка → VIEW
+
+    за: Р. Мартін «Чистий код», G5 «Дублювання»
+
+    ДО
+    -- reports/monthly_revenue.sql
+    SELECT
+        DATE_TRUNC('month', o.order_date) AS month,
+        SUM(o.order_total - COALESCE(r.refund_total, 0))
+            AS revenue
+    FROM orders AS o
+    LEFT JOIN refunds AS r
+        ON r.order_id = o.order_id
+    WHERE o.status = 'paid'
+    GROUP BY DATE_TRUNC('month', o.order_date);
+
+    -- reports/top_customers.sql
+    SELECT
+        o.customer_id,
+        SUM(o.order_total - COALESCE(r.refund_total, 0))
+            AS revenue
+    FROM orders AS o
+    LEFT JOIN refunds AS r
+        ON r.order_id = o.order_id
+    WHERE o.status = 'paid'
+    GROUP BY o.customer_id;
+
+    ПІСЛЯ
+    views/paid_order_revenue.sql
+    CREATE VIEW paid_order_revenue AS
+    SELECT
+        o.order_id,
+        o.customer_id,
+        o.order_date,
+        o.order_total - COALESCE(r.refund_total, 0)
+            AS net_revenue
+    FROM orders AS o
+    LEFT JOIN refunds AS r
+        ON r.order_id = o.order_id
+    WHERE o.status = 'paid';
+
+    -- reports/monthly_revenue.sql
+    SELECT
+        DATE_TRUNC('month', order_date) AS month,
+        SUM(net_revenue) AS revenue
+    FROM paid_order_revenue
+    GROUP BY DATE_TRUNC('month', order_date);
+
+    -- reports/top_customers.sql: так само, FROM paid_order_revenue
+
+Рисунок А.6 – Слайд 6
+
+    МЕТОД 2 · СУТЬ
+    Інкапсуляція умов
+
+    за: Р. Мартін «Чистий код», G28 «Інкапсулюйте умови», G19 «Пояснювальні змінні»
+
+    ІДЕЯ МЕТОДУ
+    Складну булеву умову важко зрозуміти без контексту. Мартін радить винести її в окреме ім'я, яке пояснює намір: if (shouldBeDeleted(timer)) замість довгого виразу.
+    ОЗНАКИ, ЩО ЧАС РЕФАКТОРИТИ SQL
+    ■  WHERE на десяток рядків із вкладеними підзапитами
+    ■  щоб зрозуміти умову, треба вчитуватися в кожне порівняння
+    ■  той самий підзапит до orders повторюється двічі
+    КРОКИ
+    1
+    Порахувати проміжні значення один раз у CTE
+
+    2
+    Кожну частину умови винести в стовпець-прапорець зі змістовною назвою
+
+    3
+    У фінальному WHERE лишити лише назви прапорців
+
+    4
+    Перевірити, що набір клієнтів не змінився
+
+Рисунок А.7 – Слайд 7
+
+    МЕТОД 02
+    Інкапсуляція умов: умова читається як речення
+
+    за: Р. Мартін «Чистий код», G28, G19
+
+    ДО
+    SELECT
+        c.customer_id,
+        c.email
+    FROM customers AS c
+    WHERE c.registered_at < CURRENT_DATE - 365
+        AND (
+            SELECT COUNT(*)
+            FROM orders AS o
+            WHERE o.customer_id = c.customer_id
+                AND o.status = 3
+        ) >= 5
+        AND (
+            SELECT SUM(o.order_total)
+            FROM orders AS o
+            WHERE o.customer_id = c.customer_id
+                AND o.status = 3
+        ) > 20000;
+
+    ПІСЛЯ
+    reports/loyal_customers.sql
+    WITH customer_stats AS (
+        SELECT
+            customer_id,
+            COUNT(*) AS delivered_orders,
+            SUM(order_total) AS delivered_total
+        FROM orders
+        WHERE status = 3
+        GROUP BY customer_id
+    ),
+    loyalty_check AS (
+        SELECT
+            c.customer_id,
+            c.email,
+            c.registered_at < CURRENT_DATE - 365 AS is_long_term,
+            s.delivered_orders >= 5 AS is_frequent_buyer,
+            s.delivered_total > 20000 AS is_big_spender
+        FROM customers AS c
+        INNER JOIN customer_stats AS s
+            ON s.customer_id = c.customer_id
+    )
+    SELECT
+        customer_id,
+        email
+    FROM loyalty_check
+    WHERE is_long_term
+        AND is_frequent_buyer
+        AND is_big_spender;
+
+Рисунок А.8 – Слайд 8
+
+    МЕТОД 3 · СУТЬ
+    Заміна магічних чисел іменованими константами
+
+    за: Р. Мартін «Чистий код», G25
+
+    ІДЕЯ МЕТОДУ
+    Число в коді без пояснення - «магічне»: незрозуміло, що воно означає і де ще використовується. Його замінюють на ім'я, яке говорить саме за себе.
+    ОЗНАКИ, ЩО ЧАС РЕФАКТОРИТИ SQL
+    ■  status = 3 - треба шукати, який це статус
+    ■  пороги 365, 5, 20000 «зашиті» в запит і повторюються
+    ■  щоб змінити правило лояльності, треба правити SQL-код
+    КРОКИ
+    1
+    Числові коди статусів замінити на ENUM з назвами
+
+    2
+    Бізнес-пороги перенести в таблицю правил
+
+    3
+    Підключити таблицю правил до запиту й прибрати числа
+
+    4
+    Переконатися, що результат не змінився
+
+Рисунок А.9 – Слайд 9
+
+    МЕТОД 03
+    Магічні числа → ENUM і таблиця правил
+
+    за: Р. Мартін «Чистий код», G25
+
+    ДО
+    reports/loyal_customers.sql
+    WHERE status = 3  -- 3 - це який статус?
+    c.registered_at < CURRENT_DATE - 365 AS is_long_term,  -- чому 365?
+    s.delivered_orders >= 5 AS is_frequent_buyer,
+    s.delivered_total > 20000 AS is_big_spender
+
+    ПІСЛЯ
+    reports/loyal_customers.sql
+    CREATE TYPE order_status AS ENUM
+        ('new', 'paid', 'shipped', 'delivered', 'cancelled');
+    CREATE TABLE loyalty_rules (
+        min_membership_days  INTEGER        NOT NULL,  -- 365
+        min_delivered_orders INTEGER        NOT NULL,  -- 5
+        min_delivered_total  NUMERIC(10, 2) NOT NULL   -- 20000
+    );
+    -- у запиті:
+    WHERE status = 'delivered'
+    c.registered_at < CURRENT_DATE - r.min_membership_days AS is_long_term,
+    s.delivered_orders >= r.min_delivered_orders AS is_frequent_buyer,
+    s.delivered_total > r.min_delivered_total AS is_big_spender
+    CROSS JOIN loyalty_rules AS r
+
+    Чому це важливо.  Правило лояльності тепер змінюється одним UPDATE у таблиці loyalty_rules, без правки запитів, а замість числа 3 у коді стоїть зрозуміле слово 'delivered'.
+
+Рисунок А.10 – Слайд 10
+
+    ПЕРЕВІРКА
+    Як перевірити, що поведінка не змінилась
+
+    за: Р. Мартін «Чистий код», гл. 9 «Модульні тести»
+
+    checks/compare_loyal.sql
+    -- 1. зберегти результат старої версії
+    CREATE TEMP TABLE loyal_before AS
+    SELECT customer_id, email FROM ...;  -- старий запит
+
+    -- 2. зберегти результат нової версії
+    CREATE TEMP TABLE loyal_after AS
+    SELECT customer_id, email FROM ...;  -- новий запит
+
+    -- 3. різниця в обидва боки
+    (SELECT customer_id, email FROM loyal_before
+     EXCEPT
+     SELECT customer_id, email FROM loyal_after)
+    UNION ALL
+    (SELECT customer_id, email FROM loyal_after
+     EXCEPT
+     SELECT customer_id, email FROM loyal_before);
+    -- 0 рядків → результат однаковий
+    ЩО ПЕРЕВІРЯЄМО
+    ■  EXCEPT в обидва боки: жодного зайвого чи втраченого рядка
+    ■  кількість рядків до і після однакова
+    ■  EXPLAIN ANALYZE: запит не став помітно повільнішим
+    ■  перевірка - після кожного методу, а не одна в кінці
+
+    Чому це важливо.  Рефакторинг без перевірки - це просто переписування коду. Мартін наголошує: без тестів неможливо бути певним, що зміни нічого не зламали.
+
+Рисунок А.11 – Слайд 11
+
+    ПІДСУМКИ
+    Висновки
+
+    1
+    Методи з «Чистого коду» писалися для Java, але добре лягають на SQL: роль функцій тут грають VIEW і CTE
+
+    2
+    Виділення функції прибирає дублювання: правило «оплачений дохід» описане в одному місці
+
+    3
+    Інкапсуляція умов і константи роблять запит самодокументованим: WHERE читається як речення
+
+    4
+    Кожен крок рефакторингу закінчується перевіркою через EXCEPT - результат запиту не змінюється
+
+    Методи:  Extract Function · Encapsulate Conditionals · Named Constants
+
+Рисунок А.12 – Слайд 12
+
+    ЛІТЕРАТУРА
+    Список використаних джерел
+
+    1
+    Мартін Р. Чистий код: створення і рефакторинг за допомогою AGILE. Харків : Фабула, 2019. 416 с.
+    2
+    Fowler M. Refactoring: Improving the Design of Existing Code. 2nd ed. Boston : Addison-Wesley, 2018. 448 p.
+    3
+    PostgreSQL Documentation. CREATE VIEW. URL: https://www.postgresql.org/docs/current/sql-createview.html
+    4
+    PostgreSQL Documentation. Enumerated Types. URL: https://www.postgresql.org/docs/current/datatype-enum.html
+    5
+    PostgreSQL Documentation. WITH Queries (Common Table Expressions). URL: https://www.postgresql.org/docs/current/queries-with.html
