@@ -1,0 +1,629 @@
+Vision and Scope Document
+
+for
+
+BedWise
+
+Програмна система керування роботизованим доглядом за грядками
+
+Software System for Robotic Care of Garden Beds
+
+Version 1.0 approved
+
+Prepared by Danylo Zozulia
+
+KHNURE
+
+11.10.2026
+
+Copyright © 1999 by Karl E. Wiegers. Permission is granted to use, modify, and distribute
+this document.
+
+Table of Contents
+
+Revision History 2
+
+1. Business Requirements 3
+
+  1.1. Background 3
+
+  1.2. Business Opportunity 3
+
+  1.3. Business Objectives and Success Criteria 4
+
+  1.4. Customer or Market Needs 4
+
+  1.5. Business Risks 5
+
+2. Vision of the Solution 6
+
+  2.1. Vision Statement 6
+
+  2.2. Major Features 6
+
+  2.3. Assumptions and Dependencies 7
+
+3. Scope and Limitations 7
+
+  3.1. Scope of Initial Release 7
+
+  3.2. Scope of Subsequent Releases 8
+
+  3.3. Limitations and Exclusions 9
+
+4. Business Context 9
+
+  4.1. Stakeholder Profiles 9
+
+  4.2. Project Priorities 10
+
+  4.3. Operating Environment 10
+
+Revision History
+
+  ---------------------- --------------- ----------------------------------- ---------------
+  Name                   Date            Reason For Changes                  Version
+
+  Danylo Zozulia         11.10.2026      Initial version                     1.0
+  ---------------------- --------------- ----------------------------------- ---------------
+
+1. Business Requirements
+
+1.1. Background
+
+Growing vegetables, herbs and berries on one's own garden beds remains one of the most
+widespread hobbies and sources of food in Ukraine and across Europe: millions of
+households own a country plot, a backyard garden or a few raised beds, and school and
+community gardens are becoming popular as a form of education and urban recreation.
+However, the main labor and the main cause of crop loss on small plots is still the same –
+irregular and inaccurate watering.
+
+Owners usually visit their plots only on weekends, so in hot weather the soil dries out
+between visits, while on rainy days beds are watered "by schedule" and become waterlogged.
+Many plots have no centralized water supply: water is collected in a barrel or tank, its
+volume is limited, and a careless timer can empty it in one evening, leaving the pump to
+run dry. In school and community gardens the problem is organizational as well: several
+people take care of the same beds, nobody knows who watered what and when, and inspection
+duties are forgotten.
+
+Therefore there is a need for an affordable system that would measure the real state of
+the soil in each bed, dose water automatically within the available water budget, plan
+inspections and care tasks for people, and keep a shared history of all actions. Such a
+product would reduce water consumption and crop losses and remove the need for daily
+presence at the plot.
+
+1.2. Business Opportunity
+
+The smart irrigation market is growing steadily together with the smart home market, but
+most commercial products are designed either for lawns with permanently installed
+sprinkler systems or for single indoor pots. Small vegetable plots with a rain barrel or a
+tank, several beds with different crops and several caretakers remain an underserved
+niche.
+
+Existing products in the market include:
+
+-   Gardena smart system (Smart Sensor, Smart Water Control, Smart Irrigation Control) – a
+    modular ecosystem that measures soil moisture and temperature and controls valves
+    connected to a pressurized tap. It requires a separate gateway, works only with mains
+    water pressure and belongs to the premium price segment; it does not take into account
+    a limited water tank and has no task planning for people;
+
+-   Rachio 3 – a Wi-Fi sprinkler controller for 8–16 zones with weather-based schedule
+    adjustment. It is oriented at lawns with buried sprinkler valves and 24 V wiring, uses
+    weather forecasts rather than real soil measurements, and is practically not adapted
+    to small vegetable beds and markets outside the USA;
+
+-   Orbit B-hyve hose faucet timer – an inexpensive Bluetooth/Wi-Fi tap timer controlled
+    from a smartphone. It waters strictly by time, has no soil moisture or water level
+    control and cannot distinguish the needs of different beds;
+
+-   Generic Wi-Fi water timers based on the Tuya platform – cheap timers with a mobile
+    application; they provide only on/off schedules, store data in third-party clouds and
+    offer no analytics or shared access for a group of gardeners.
+
+The proposed product BedWise stands out from competitors with the following advantages:
+
+-   Watering decisions are based on real soil moisture measured in every bed (zone), not
+    only on a timer or a weather forecast;
+
+-   The system works with a limited water source (barrel, tank, rainwater collector): it
+    monitors the water level, distributes the daily water budget among beds by priority
+    and protects the pump from running dry;
+
+-   The dose of water is calculated in liters from the moisture deficit, the bed area and
+    the root zone depth of the crop, and is delivered in short pulses to avoid runoff;
+
+-   The server predicts when each bed will dry out to the critical level and automatically
+    plans inspections and care tasks for people;
+
+-   Several gardeners can share one garden with roles (owner, caretaker, viewer), which
+    suits families, school and community gardens;
+
+-   The IoT device works autonomously without the Internet and synchronizes the buffered
+    data when the connection is restored;
+
+-   The device is built from low-cost widely available components (ESP32, capacitive
+    moisture sensor, light sensor, level sensor, small low-voltage pump).
+
+The product targets owners of country plots and backyard gardens, urban gardeners with
+raised beds and balcony boxes, as well as coordinators of school and community gardens.
+Potential monetization includes:
+
+-   Sales of hardware kits (controller with sensors and pump) and additional zone modules;
+
+-   A freemium subscription: basic monitoring and automatic watering are free, while
+    advanced analytics, long history, multi-garden management and shared access for groups
+    are paid;
+
+-   An institutional plan for schools, community gardens and agricultural colleges with
+    group management and reports;
+
+-   Partnerships with garden centers and seed and seedling shops (sales of kits together
+    with crop profiles and affiliate links).
+
+1.3. Business Objectives and Success Criteria
+
+Business Objectives (BO):
+
+BO-1: Release an MVP consisting of the server part and the IoT controller by the end of
+December 2026 and the full version with web and mobile clients within 12 months.
+
+BO-2: Attract at least 3000 registered users and 1500 connected devices within the first
+season after launch.
+
+BO-3: Reach at least 8% conversion of free users to the paid subscription by the end of
+the first year.
+
+BO-4: Reduce water consumption for watering by 20–30% compared with timer-based watering
+for the users of the system.
+
+BO-5: Sign at least 5 partnership agreements with garden centers or online seed shops
+during the first year.
+
+Success Criteria (SC):
+
+SC-1: A user can register, create a garden and connect a device in less than 10 minutes in
+90% of cases.
+
+SC-2: Soil moisture in the beds stays within the target range of the crop profile at least
+85% of the time during the season.
+
+SC-3: The pump never runs with an empty tank: 100% of the dry-run situations in tests are
+blocked by the device.
+
+SC-4: The device keeps watering according to the last known settings and buffers
+measurements for at least 7 days without the Internet.
+
+SC-5: The server part has at least 99% availability during the season, and the average
+rating of the mobile application is at least 4.2 of 5.
+
+1.4. Customer or Market Needs
+
+Owners of small gardens need a solution that keeps beds watered when they are not at the
+plot, saves the limited water supply and does not require professional knowledge of
+agronomy or irrigation equipment. The customer and market needs include:
+
+1. Automatic watering of each bed according to the actual soil moisture rather than a
+fixed timer;
+
+2. Work with a barrel or tank as the water source: control of the water level, a daily
+water limit and protection against dry running of the pump;
+
+3. Crop profiles with recommended moisture ranges and the possibility to adjust them
+manually;
+
+4. A forecast of when a bed needs attention and a list of care tasks (inspection,
+refilling the tank, cleaning the filter) with reminders;
+
+5. Shared management of one garden by several people with a common history of watering and
+inspections;
+
+6. Notifications about critical situations: dry soil, empty tank, sensor fault, no
+connection with the device;
+
+7. Statistics of water consumption and moisture dynamics per bed, per day and per season;
+
+8. Operation without a permanent Internet connection at the plot and simple setup through
+a smartphone;
+
+9. Ukrainian and English interface, metric and imperial units, correct local time;
+
+10. Protection of personal data (account data, location of the garden) and the possibility
+to export or delete them.
+
+1.5. Business Risks
+
+Market competition. Large manufacturers (Gardena, Rachio, Orbit) have recognizable brands
+and distribution networks. Mitigation: focus on the niche of small vegetable plots with a
+limited water source and group gardens, which these products do not cover, and keep the
+hardware kit price low.
+
+Seasonality of demand. Garden watering is needed mainly from April to October, so sales
+and activity drop in winter. Mitigation: support for greenhouses and indoor seedlings, an
+annual subscription with a discount and preseason marketing campaigns.
+
+Hardware reliability in outdoor conditions. Moisture, dust, temperature changes and sensor
+corrosion may cause faults. Mitigation: capacitive (non-corrosive) sensors, a sealed
+enclosure, sensor self-diagnostics and server-side detection of anomalous readings.
+
+Connectivity at the plot. Wi-Fi coverage at country plots is often weak or absent.
+Mitigation: autonomous operation of the device, local data buffering, setup through
+Bluetooth Low Energy and synchronization through the user's smartphone in later releases.
+
+User adoption. Gardeners of the older generation may distrust automation. Mitigation: a
+manual mode, clear explanations of every watering decision, simple onboarding and ready
+crop profiles.
+
+Data protection. The system stores account data and garden locations. Mitigation:
+compliance with GDPR principles (consent, data minimization, export and deletion of
+personal data), encryption of all connections and role-based access control.
+
+2. Vision of the Solution
+
+2.1. Vision Statement
+
+For owners of country plots, backyard and community gardens who cannot be at their beds
+every day and often depend on a limited supply of water, BedWise is an affordable software
+and hardware system that measures soil moisture, light and the water level, automatically
+doses water for every bed within the available water budget and plans care tasks for
+people. Unlike timer-based watering controllers and lawn-oriented irrigation systems,
+BedWise makes decisions from real measurements of each bed, protects the water reserve and
+the pump, and lets a family or a group of gardeners care for one garden together.
+
+Our vision is a garden that takes care of itself between the owner's visits: plants
+receive exactly as much water as they need, not a single liter is wasted, and people spend
+their time at the plot on growing rather than on carrying watering cans.
+
+2.2. Major Features
+
+The major features of the system and the business logic that implements them are listed
+below.
+
+MF-1. Garden, bed and crop profile management. A user creates a garden with a time zone,
+unit system and water source, adds beds with area, soil type and crop. Each crop profile
+defines the target moisture range, the root zone depth and the priority of the growth
+stage.
+
+MF-2. Sensor calibration and data normalization. Raw ADC values of the moisture sensor are
+converted into percent of volumetric moisture by two-point calibration ("dry" and "wet"
+reference values) stored for every sensor; outliers are removed with a median filter and
+the signal is smoothed with an exponential moving average.
+
+MF-3. Calculation of the water dose. For every bed the system calculates the moisture
+deficit as the difference between the upper limit of the target range and the current
+moisture and converts it into liters: V = (θtarget − θcurrent) × depth × area × 1000. For
+example, a deficit of 5% in a 1 m² bed with a 0.2 m root zone gives 10 liters. The dose is
+converted into pump running time by the calibrated flow rate and split into short pulses
+with pauses (cycle and soak) so that water is absorbed without runoff.
+
+MF-4. Daily water budget distribution. The system knows the current tank volume from the
+level sensor and the daily limit set by the user. If the total demand of all beds exceeds
+the available volume minus the reserve, water is distributed proportionally to the
+weighted deficit of each bed (deficit × crop stage priority); beds that are already within
+the target range receive nothing.
+
+MF-5. Drying forecast and care task planning. The rate of moisture decrease of each bed is
+estimated by linear regression (least squares) on the measurements of the last 24–48
+hours. From the slope the server predicts the time when the moisture reaches the lower
+limit, plans automatic watering and creates tasks for people: inspect the bed, refill the
+tank, check the sensor. Tasks are assigned to garden members and must be confirmed;
+overdue tasks are escalated to the owner.
+
+MF-6. Safety rules and anomaly detection. Watering is forbidden when the tank level is
+below the minimum, when the maximum single or daily volume is exceeded, or when the bed is
+already wet. The system checks that moisture actually increased after watering and that
+the tank level decreased by the expected volume; otherwise it reports a possible leak, a
+clogged line or a sensor fault.
+
+MF-7. Light monitoring. The light sensor measures illuminance; the server calculates daily
+light sums and the number of hours above the threshold for each bed and uses them to
+correct the drying forecast and to warn about insufficient lighting for the crop.
+
+MF-8. Notifications. The users receive notifications about dry soil, empty or low tank,
+overdue tasks, sensor faults and loss of connection with the device.
+
+MF-9. Statistics and reports. The system aggregates water consumption, the number of
+watering cycles and moisture dynamics per bed, per day, per week and per season and
+calculates water consumption per square meter.
+
+MF-10. Shared access. A garden may have several members with roles: owner, caretaker and
+viewer. All actions (manual watering, change of settings, task confirmation) are stored in
+a shared journal.
+
+MF-11. Autonomous operation of the IoT device. The device keeps the last received settings
+and schedule, makes watering decisions locally when the server is unavailable, buffers
+measurements and synchronizes them when the connection is restored.
+
+MF-12. System administration. Administrators manage users and devices, system reference
+data (crop profiles), backups, export and import of data and settings, TLS and device
+certificates, and view the audit log.
+
+2.3. Assumptions and Dependencies
+
+Assumptions (A):
+
+A-1. Users have a smartphone or a computer with Internet access for setup and monitoring.
+
+A-2. A Wi-Fi network is available at the plot at least periodically; otherwise the device
+works autonomously and synchronizes data later.
+
+A-3. The water source is a tank or a barrel with a low-voltage pump, or a tap with a
+solenoid valve; one controller serves up to four beds (zones).
+
+A-4. The device is powered from a 5 V adapter or a battery with a solar panel.
+
+A-5. Users choose the crop and the area of every bed correctly; the system provides
+default values otherwise.
+
+A-6. The prototype of the IoT device is built on ESP32 and may be validated in the Wokwi
+simulator before assembly on real hardware.
+
+Dependencies (D):
+
+D-1. Hosting with a PostgreSQL database and a valid TLS certificate (Let's Encrypt).
+
+D-2. Availability of inexpensive components on the market: ESP32 boards, capacitive soil
+moisture sensors, light sensors, level sensors, relays and pumps.
+
+D-3. Push notification services (Firebase Cloud Messaging) for the mobile client.
+
+D-4. Open-source frameworks and libraries listed in section 4.3 and their timely security
+updates.
+
+3. Scope and Limitations
+
+3.1. Scope of Initial Release
+
+The initial release includes the server part (back-end) and the IoT client. It provides
+automatic watering by soil moisture, the water budget logic, care task planning,
+administration and integration between the device and the server.
+
+1. Server part (back-end)
+
+-   REST API for clients and IoT devices with OpenAPI (Swagger) specification;
+
+-   registration, authentication (JWT access and refresh tokens) and role-based
+    authorization: administrator, garden owner, caretaker, viewer;
+
+-   management of gardens, beds, crop profiles, devices, sensors and calibration data;
+
+-   receiving and storing sensor measurements (soil moisture, illuminance, water level)
+    and watering events in UTC;
+
+-   business logic: normalization of measurements, water dose calculation, daily water
+    budget distribution, drying forecast by linear regression, safety rules and anomaly
+    detection (section 2.2);
+
+-   a scheduler that creates watering commands for devices and care tasks for people,
+    sends reminders and escalates overdue tasks;
+
+-   statistics: daily, weekly and seasonal aggregates of water consumption and moisture;
+
+-   administration: management of users and devices, blocking of accounts, management of
+    reference data, creation and restoration of database backups, export and import of
+    data and settings in JSON and CSV, management of TLS certificates and rotation of
+    device keys, audit log;
+
+-   personal data protection: consent to data processing, export of all user data,
+    deletion of an account, password hashing (bcrypt/Argon2), HTTPS only;
+
+-   internationalization: Ukrainian and English messages, storage of time in UTC and
+    conversion to the time zone of the garden, metric and imperial units (liters/gallons,
+    m²/ft², °C/°F), locale-aware sorting and date formats, UTF-8 everywhere.
+
+2. IoT client (ESP32 controller)
+
+-   periodic measurement of soil moisture in up to four beds, illuminance and the water
+    level in the tank;
+
+-   signal processing: median filter, exponential smoothing, conversion of raw values into
+    percent using calibration coefficients;
+
+-   control of the pump (or valves) through a relay with pulse dosing: conversion of
+    liters into running time by the calibrated flow rate;
+
+-   local safety rules: prohibition of watering with an empty tank, limits of single and
+    daily volume, maximum pump running time, emergency stop by a button;
+
+-   autonomous mode: watering according to the last received thresholds and schedule, a
+    ring buffer of measurements in flash memory, synchronization after the connection is
+    restored;
+
+-   settings: Wi-Fi and server connection, device key, measurement interval, number of
+    zones, calibration of sensors and pump flow rate; settings are made through a local
+    configuration mode and stored in non-volatile memory;
+
+-   secure communication with the server via HTTPS (TLS) with a unique device key, time
+    synchronization via NTP;
+
+-   LED indication of the device state (connected, watering, empty tank, error).
+
+3.2. Scope of Subsequent Releases
+
+1. Web client
+
+-   registration, login and profile management, consent and personal data export;
+
+-   a dashboard of the garden: beds with current moisture, light and tank level, forecast
+    of the next watering;
+
+-   management of gardens, beds, crop profiles, devices and garden members;
+
+-   manual watering and change of thresholds, daily limit and schedule;
+
+-   a calendar and a list of care tasks with assignment and confirmation;
+
+-   charts of moisture and water consumption, reports with export to CSV and PDF;
+
+-   an administrative panel: users, devices, reference data, backups, import and export,
+    certificates, audit log;
+
+-   Ukrainian and English localization, choice of units and time zone; support for current
+    versions of Chrome, Firefox, Edge and Safari.
+
+2. Mobile client (Android)
+
+-   login and quick view of the gardens and beds;
+
+-   connection of a new device: scanning a QR code and transferring Wi-Fi settings via
+    Bluetooth Low Energy;
+
+-   push notifications about dry soil, empty tank, tasks and faults;
+
+-   manual watering, confirmation of care tasks with a photo and a comment directly at the
+    bed;
+
+-   offline viewing of the last data and sending of confirmations after the connection is
+    restored;
+
+-   Ukrainian and English interface, metric and imperial units.
+
+3. Further development
+
+-   taking into account the weather forecast and rainfall to skip watering;
+
+-   additional sensors: soil and air temperature, air humidity, rain gauge, flow meter;
+
+-   data synchronization through the smartphone for plots without Wi-Fi; LoRa
+    communication for large gardens;
+
+-   remote firmware update (OTA);
+
+-   an iOS client and integration with smart home ecosystems;
+
+-   an assistant that explains changes of the watering plan in natural language based on
+    the stored data.
+
+3.3. Limitations and Exclusions
+
+LE-1. The system is intended for small gardens (up to several dozen beds per account);
+industrial farms and field irrigation are out of scope.
+
+LE-2. The initial release does not control fertilizing and does not measure soil
+nutrients, acidity or salinity.
+
+LE-3. One controller serves up to four zones; a larger number of beds requires additional
+controllers.
+
+LE-4. The accuracy of moisture measurement depends on the sensor installation and
+calibration; the system provides relative rather than laboratory accuracy.
+
+LE-5. The initial release does not use weather forecasts; watering decisions are based
+only on the measured data.
+
+LE-6. The system does not diagnose plant diseases and does not give agronomic guarantees
+of yield.
+
+LE-7. Without the Internet only local autonomous watering is available; notifications,
+statistics and remote control require a connection.
+
+4. Business Context
+
+4.1. Stakeholder Profiles
+
+  ---------------------------------------------------------------------------------------------
+  Stakeholder      Major Value       Attitudes          Major Interests      Constraints
+  ---------------- ----------------- ------------------ -------------------- ------------------
+  Home gardeners   healthy beds and  expect simple      automatic watering;  limited budget;
+  (country plot    harvest without   setup and reliable tank protection;     weak Internet at
+  and backyard     daily visits;     automation;        notifications;       the plot; limited
+  owners)          water savings     skeptical about    manual mode          technical skills
+                                     expensive gadgets                       
+
+  Urban gardeners  convenient remote receptive to       mobile control;      small number of
+  (raised beds,    control and       technology; expect charts and           beds; power supply
+  balconies,       insight into      a modern mobile    statistics; crop     only from a socket
+  greenhouses)     plant needs       application        profiles             or battery
+
+  Coordinators of  organized shared  interested if      shared access with   institutional
+  school and       care and          roles and reports  roles; task          budget; many users
+  community        educational value are clear          planning; journal of with different
+  gardens                                               actions; reports     skills; data
+                                                                             protection of
+                                                                             members
+
+  Garden centers   additional sales  interested if the  wholesale terms;     need retail-ready
+  and seed shops   and customer      product is         ready kits; crop     packaging and
+  (partners)       loyalty           affordable and     profiles for their   stable supply
+                                     reliable           products             
+
+  System           stable and secure expect convenient  monitoring; backups; limited team; 99%
+  administrators   operation of the  administration     import and export;   availability
+  and support      service           tools              certificate          target
+                                                        management; audit    
+  ---------------------------------------------------------------------------------------------
+
+4.2. Project Priorities
+
+  ------------------------------------------------------------------------------------------
+  Dimension       Driver (state objective)    Constraint (state      Degree of Freedom
+                                              limits)                (state allowable range)
+  --------------- --------------------------- ---------------------- -----------------------
+  Schedule        MVP (server part and IoT                           
+                  client) by the end of                              
+                  December 2026; release 1.0                         
+                  with web and mobile clients                        
+                  within 12 months                                   
+
+  Features        automatic watering by                              web and mobile clients,
+                  moisture, water budget and                         weather forecast and
+                  dry-run protection must be                         additional sensors may
+                  fully functional in the MVP                        be postponed to
+                                                                     subsequent releases
+
+  Quality                                     90–95% of acceptance   the number of crop
+                                              tests must pass for    profiles in the initial
+                                              release 1.0            reference data may be
+                                                                     limited
+
+  Staff                                       one developer during   
+                                              the MVP stage          
+
+  Cost                                        hardware kit cost      hosting costs may be
+                                              price must not exceed  increased if needed to
+                                              20 USD                 reach 99% availability
+  ------------------------------------------------------------------------------------------
+
+4.3. Operating Environment
+
+Users are distributed geographically, mainly in Ukraine and in other European countries,
+in several time zones. The server stores all timestamps in UTC; schedules and reports are
+shown in the time zone of the garden. The activity of the users peaks in the morning and
+in the evening during the season (April–October).
+
+Data are generated by IoT devices at the plots (measurements every 10–30 minutes, watering
+events) and by users (settings, tasks, confirmations). Data are processed and stored
+centrally on the server; commands and settings are sent from the server to the devices in
+response to their periodic requests. The API must respond to client requests within 500 ms
+under normal load, and the device must complete a data transfer session within 2 seconds.
+
+Short interruptions of the server are tolerable because the device continues watering
+autonomously and buffers data for at least 7 days. All connections are protected with
+HTTPS (TLS 1.2 or higher); every device has a unique key that can be revoked by the
+administrator; users are authenticated with JWT tokens; passwords are stored as hashes;
+access to gardens is controlled by roles. Personal data are processed according to GDPR
+principles: explicit consent, minimization (the location of a garden is stored with
+city-level accuracy), the right to export and to delete the data. Database backups are
+created daily and stored separately from the main server.
+
+Software and tools that will be used in the project:
+
+1. Server part: Python 3.12, FastAPI, SQLAlchemy 2 (ORM), Alembic (migrations), Pydantic,
+PostgreSQL 16, APScheduler, Babel (localization), PyJWT, Passlib (bcrypt).
+
+2. API: RESTful API with JSON, OpenAPI/Swagger specification.
+
+3. IoT client: ESP32 DevKit, C++ (Arduino framework) in PlatformIO, libraries ArduinoJson,
+WiFiClientSecure/HTTPClient, Preferences/LittleFS; capacitive soil moisture sensors,
+photoresistor or BH1750 light sensor, water level sensor, relay module and 5 V pump; Wokwi
+simulator for prototyping and testing.
+
+4. Web client: React, TypeScript, i18next, Chart.js.
+
+5. Mobile client: Kotlin, Jetpack Compose, Android BLE API, Firebase Cloud Messaging.
+
+6. Deployment: Docker, Docker Compose, Nginx as a reverse proxy, Let's Encrypt
+certificates.
+
+7. Development tools: Git and GitHub, Visual Studio Code, Postman, draw.io and PlantUML
+for UML diagrams.
