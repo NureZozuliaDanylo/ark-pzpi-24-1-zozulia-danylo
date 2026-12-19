@@ -1,0 +1,17 @@
+[project]
+name = "bedwise-server"
+version = "0.2.0"
+description = "Server part of the BedWise software system for robotic care of garden beds"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM"]

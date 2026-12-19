@@ -1,0 +1,29 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bedwise
+      POSTGRES_PASSWORD: bedwise
+      POSTGRES_DB: bedwise
+    ports:
+      - "${BEDWISE_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bedwise"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      BEDWISE_DATABASE_URL: postgresql+psycopg://bedwise:bedwise@db:5432/bedwise
+      BEDWISE_JWT_SECRET: ${BEDWISE_JWT_SECRET:-dev-secret-change-me-0123456789abcdef}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
