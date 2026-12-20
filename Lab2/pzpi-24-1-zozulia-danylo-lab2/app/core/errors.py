@@ -57,6 +57,49 @@ MESSAGES: dict[str, dict[str, str]] = {
     },
 }
 
+# Names of entities that are substituted into the messages.
+ENTITY_NAMES: dict[str, dict[str, str]] = {
+    "user": {"uk": "Користувач", "en": "User"},
+    "refresh_token": {"uk": "Токен оновлення", "en": "Refresh token"},
+    "garden": {"uk": "Город", "en": "Garden"},
+    "garden_member": {"uk": "Учасник городу", "en": "Garden member"},
+    "bed": {"uk": "Грядка", "en": "Bed"},
+    "crop_profile": {"uk": "Профіль культури", "en": "Crop profile"},
+    "device": {"uk": "Пристрій", "en": "Device"},
+    "sensor": {"uk": "Датчик", "en": "Sensor"},
+    "measurement": {"uk": "Вимірювання", "en": "Measurement"},
+    "watering_command": {"uk": "Команда поливу", "en": "Watering command"},
+    "watering_event": {"uk": "Подія поливу", "en": "Watering event"},
+    "care_task": {"uk": "Задача догляду", "en": "Care task"},
+}
+
+# Reasons of conflicts with the current state of data.
+CONFLICT_REASONS: dict[str, dict[str, str]] = {
+    "integrity_violation": {
+        "uk": "порушено обмеження цілісності даних",
+        "en": "a data integrity constraint is violated",
+    },
+    "last_owner": {
+        "uk": "город повинен мати принаймні одного власника",
+        "en": "the garden must have at least one owner",
+    },
+    "command_completed": {
+        "uk": "команду вже завершено",
+        "en": "the command is already completed",
+    },
+    "ownership_transfer_required": {
+        "uk": "спочатку передайте права власника спільних городів",
+        "en": "transfer the ownership of shared gardens first",
+    },
+    "no_active_device": {
+        "uk": "до грядки не прив'язано активного пристрою",
+        "en": "no active device is bound to the bed",
+    },
+}
+
+# Message parameter -> catalog with its localized values.
+PARAMETER_CATALOGS = {"entity": ENTITY_NAMES, "reason": CONFLICT_REASONS}
+
 
 class AppError(Exception):
     """Base application error that is converted into a localized JSON response."""
@@ -89,6 +132,8 @@ class AlreadyExistsError(AppError):
 
 
 class ConflictError(AppError):
+    """The reason is a key of CONFLICT_REASONS."""
+
     def __init__(self, reason: str) -> None:
         super().__init__("conflict", status.HTTP_409_CONFLICT, reason=reason)
 
@@ -119,11 +164,17 @@ def translate(code: str, locale: str, **params: str) -> str:
     """Return the localized message for the error code."""
     templates = MESSAGES.get(code, {})
     template = templates.get(locale) or templates.get("en") or code
+    localized = {name: _localize_parameter(name, value, locale) for name, value in params.items()}
     try:
-        return template.format(**params)
+        return template.format(**localized)
     except KeyError:
         # A missing parameter must not turn an error response into a server crash.
         return template
+
+
+def _localize_parameter(name: str, value: str, locale: str) -> str:
+    """Replace a catalog key with its text; other values (field names) stay as they are."""
+    return PARAMETER_CATALOGS.get(name, {}).get(value, {}).get(locale, value)
 
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:

@@ -98,7 +98,7 @@ def integrity_error_to_app_error(error: IntegrityError, entity_name: str) -> App
     """Map a database constraint violation to a localized application error."""
     if _is_unique_violation(error):
         return AlreadyExistsError(entity_name)
-    return ConflictError("data integrity constraint violated")
+    return ConflictError("integrity_violation")
 
 
 def _is_unique_violation(error: IntegrityError) -> bool:

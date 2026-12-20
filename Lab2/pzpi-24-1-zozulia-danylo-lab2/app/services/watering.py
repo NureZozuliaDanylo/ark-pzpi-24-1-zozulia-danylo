@@ -30,7 +30,7 @@ class WateringService(BaseService):
             raise InvalidValueError("volume_l")
         sensor = self.sensors.find_soil_sensor_of_bed(bed.id)
         if sensor is None or sensor.device.status != DeviceStatus.ACTIVE:
-            raise ConflictError("no active device is bound to the bed")
+            raise ConflictError("no_active_device")
         command = WateringCommand(
             bed_id=bed.id,
             device_id=sensor.device_id,

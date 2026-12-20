@@ -98,4 +98,4 @@ def _ensure_other_owner_remains(garden: Garden, member: GardenMember) -> None:
     """A garden must always keep at least one owner."""
     owners = [item for item in garden.members if item.role == MemberRole.OWNER]
     if member.role == MemberRole.OWNER and len(owners) == 1:
-        raise ConflictError("the garden must have at least one owner")
+        raise ConflictError("last_owner")

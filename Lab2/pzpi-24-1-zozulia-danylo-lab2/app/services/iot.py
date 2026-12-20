@@ -103,7 +103,7 @@ class IotService(BaseService):
         if command is None or command.device_id != device.id:
             raise NotFoundError("watering_command")
         if command.status not in OPEN_COMMAND_STATUSES:
-            raise ConflictError("the command is already completed")
+            raise ConflictError("command_completed")
         command.completed_at = utc_now()
         if payload.success:
             command.status = CommandStatus.DONE

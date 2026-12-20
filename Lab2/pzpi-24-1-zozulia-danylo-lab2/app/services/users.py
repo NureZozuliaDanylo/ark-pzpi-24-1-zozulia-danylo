@@ -45,6 +45,6 @@ class UserService(BaseService):
             if not other_members:
                 self.gardens.delete(self.gardens.get(garden_id))
             elif not any(member.role == MemberRole.OWNER for member in other_members):
-                raise ConflictError("transfer ownership of shared gardens first")
+                raise ConflictError("ownership_transfer_required")
         self.users.delete(user)
         self.commit()
