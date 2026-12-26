@@ -1,0 +1,685 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра Програмної інженерії
+
+Звіт
+з лабораторної роботи №3
+з дисципліни: «Аналіз та рефакторинг коду»
+з теми: «Розробка бізнес-логіки та функцій адміністрування серверної частини програмної системи»
+
+Виконав:                                Перевірив:
+ст. гр. ПЗПІ-24-1                       доцент кафедри ПІ
+Зозуля Данило                           Лещинський В. О.
+
+Харків – 2026
+
+
+3 РОЗРОБКА БІЗНЕС-ЛОГІКИ ТА ФУНКЦІЙ АДМІНІСТРУВАННЯ СЕРВЕРНОЇ ЧАСТИНИ ПРОГРАМНОЇ СИСТЕМИ
+
+
+3.1 Розробка бізнес-логіки серверної частини
+
+У попередній лабораторній роботі серверна частина системи «BedWise» зберігала дані та передавала команди, які створював користувач. У цій роботі її доповнено бізнес-логікою, яка за показниками датчиків самостійно визначає, коли, де і скільки поливати, перевіряє результат поливу та залучає людину, якщо система не може впоратися сама.
+Під час проєктування прийнято такі інженерні рішення:
+а) математичні методи зібрано в окремому пакеті app/logic у вигляді функцій, які не звертаються до бази даних; завдяки цьому їх можна перевіряти незалежно від решти системи;
+б) сервіси читають дані з БД, викликають ці функції та зберігають результат в одній транзакції;
+в) попередній перегляд плану та автоматичний полив використовують той самий розрахунок, а для ручних команд діють такі самі обмеження;
+г) числові параметри методів адміністратор змінює без перезапуску сервера.
+
+3.1.1 Оброблення показників датчиків
+
+Показники датчика вологості містять випадкові викиди та шум. Спочатку їх обробляють медіанним фільтром, який вилучає поодинокі викиди:
+
+mi = med(xi−k, …, xi+k),    (3.1)
+
+де xi – показник датчика, mi – відфільтроване значення, k – половина ширини вікна фільтра; типова ширина вікна – п'ять показників.
+Поточну вологість θ визначають як останнє значення експоненційного згладжування:
+
+Si = α · mi + (1 − α) · Si−1,    (3.2)
+
+де Si – згладжене значення, α – коефіцієнт згладжування, типове значення якого дорівнює 0,4.
+Беруть лише показники, отримані після останнього поливу, оскільки попередні описують інший стан ґрунту. Показник, старший за три години, вважають застарілим, і за ним полив не призначають.
+
+3.1.2 Розрахунок дози води
+
+Полив потрібен, якщо вологість знизилася до нижньої межі θmin, визначеної для культури. Дозу розраховують так, щоб зволожити кореневий шар до верхньої межі θmax:
+
+V = (θmax − θ) / 100 · h · A · 1000,    (3.3)
+
+де V – об'єм води, л; θ – поточна об'ємна вологість ґрунту, %; h – глибина коренів культури, м; A – площа грядки, м².
+Доза не може перевищувати найбільший дозволений об'єм одного поливу. Щоб вода не стікала з поверхні, об'єм ділять на імпульси, між якими ґрунт устигає її ввібрати:
+
+n = ⌈V / (s · A)⌉,    (3.4)
+
+де n – кількість імпульсів, s – шар води, який ґрунт вбирає за один раз, мм. Для піщаного ґрунту s дорівнює 10 мм, для суглинку – 5 мм, для глини – 3 мм, а паузи між імпульсами тривають відповідно 5, 15 і 30 хвилин. Тривалість роботи насоса обчислюють за його продуктивністю. Реалізацію розрахунку наведено в лістингу 3.1.
+
+Лістинг 3.1 – Розрахунок дози води та поділ її на імпульси
+  1 def water_dose_l(moisture: float, target: float, root_depth_m: float, area_m2: float) -> float:
+  2     """Volume that raises soil moisture to the target: V = (target - moisture) * depth * area * 1000.
+  3
+  4     Moisture is volumetric and is given in percent; a bed that is wet enough needs no water.
+  5     """
+  6     deficit = max(target - moisture, 0) / PERCENT
+  7     return deficit * root_depth_m * area_m2 * LITERS_PER_M3
+  8
+  9
+ 10 def split_into_pulses(volume_l: float, area_m2: float, soil: SoilType, pump_flow_lpm: float) -> PulsePlan:
+ 11     """Divide the volume into equal pulses that the soil absorbs without runoff."""
+ 12     absorption = SOIL_ABSORPTION[soil]
+ 13     count = max(math.ceil(round(volume_l / (absorption.layer_mm * area_m2), 6)), 1)
+ 14     pump_s = volume_l / pump_flow_lpm * SECONDS_PER_MINUTE
+ 15     return PulsePlan(
+ 16         count=count,
+ 17         pulse_s=max(round(pump_s / count), 1),
+ 18         pause_s=absorption.pause_s if count > 1 else 0,
+ 19     )
+
+
+3.1.3 Розподіл обмеженого об'єму води
+
+Запас води обмежений добовим лімітом городу та об'ємом бака. Доступний об'єм W визначають за формулою:
+
+W = min(L − U, Q − R),    (3.5)
+
+де L – добовий ліміт, U – вода, витрачена за добу, разом із призначеною в невиконаних командах, Q – вода в баку без урахування вже призначеної, R – недоторканний резерв бака.
+Якщо доступної води менше, ніж потрібно, її розподіляють пропорційно зваженому дефіциту:
+
+Vi = W · (di · pi) / (∑dj · pj),    (3.6)
+
+де di – дефіцит вологості грядки відносно верхньої межі, %, pi – пріоритет культури.
+Грядка не отримує більше води, ніж потребує: надлишок її частки повторно розподіляють між рештою грядок. Цей алгоритм наведено в лістингу 3.2.
+
+Лістинг 3.2 – Розподіл води між грядками
+  1 def distribute_water(demands: Sequence[WaterDemand], available_l: float) -> dict[int, float]:
+  2     """Divide water in proportion to the weighted deficit (deficit * crop priority).
+  3
+  4     A bed never receives more than it needs. Water that such beds do not take is
+  5     divided again between the others, until every remaining share is below the need.
+  6     """
+  7     allocation = {demand.bed_id: 0.0 for demand in demands}
+  8     active = [demand for demand in demands if demand.need_l > 0 and demand.weight > 0]
+  9     remaining = available_l
+ 10     while active and remaining > 0:
+ 11         total_weight = sum(demand.weight for demand in active)
+ 12         share_per_weight = remaining / total_weight
+ 13         satisfied = [demand for demand in active if demand.need_l <= share_per_weight * demand.weight]
+ 14         if not satisfied:
+ 15             for demand in active:
+ 16                 allocation[demand.bed_id] = share_per_weight * demand.weight
+ 17             break
+ 18         for demand in satisfied:
+ 19             allocation[demand.bed_id] = demand.need_l
+ 20             remaining -= demand.need_l
+ 21         active = [demand for demand in active if demand not in satisfied]
+ 22     return allocation
+
+
+3.1.4 Прогноз пересихання ґрунту
+
+Зменшення вологості між поливами на проміжку до двох діб достатньо точно описує пряма. Її кутовий коефіцієнт b визначають методом найменших квадратів:
+
+b = (∑(ti − t̅)(mi − m̅)) / (∑(ti − t̅)²),    (3.7)
+
+де ti – час вимірювання відносно поточного моменту, год, mi – відфільтрована вологість, %, а риска позначає середнє значення.
+Час до досягнення нижньої межі обчислюють за формулою:
+
+T = (a − θmin) / (−k · b),    (3.8)
+
+де a – значення прямої в поточний момент, k – поправка на освітленість. Якість наближення оцінюють коефіцієнтом детермінації R².
+Після сонячного дня ґрунт висихає швидше, ніж після похмурого. Тому добову суму освітленості обчислюють методом трапецій і порівнюють із середньою за попередні дні:
+
+k = 1 + 0,5 · (E / E̅ − 1),    (3.9)
+
+де E – сума освітленості за минулу добу, а риска позначає середню добову суму за попередні дні. Значення k обмежено проміжком від 0,75 до 1,25.
+Описані методи разом утворюють план поливу городу. Послідовність його побудови показано на діаграмі діяльності (див. рис. 3.1).
+
+Рисунок 3.1 – Діаграма діяльності: побудова плану поливу
+
+Програмну реалізацію прогнозу пересихання наведено в лістингу 3.3.
+
+Лістинг 3.3 – Прогноз пересихання ґрунту
+  1 def forecast_drying(
+  2     points: Sequence[tuple[float, float]], moisture: float, lower_limit: float, factor: float = 1.0
+  3 ) -> DryingForecast | None:
+  4     """Predict when moisture reaches the lower limit.
+  5
+  6     points are pairs (hours relative to now, moisture in percent), so the intercept of the line is
+  7     the moisture expected now. Unlike the smoothed value, it does not lag behind a falling signal.
+  8     The smoothed moisture only tells whether the limit has been reached already.
+  9     """
+ 10     trend = fit_line(points)
+ 11     if trend is None:
+ 12         return None
+ 13     rate = -trend.slope * factor
+ 14     if moisture <= lower_limit:
+ 15         hours_to_limit: float | None = 0.0
+ 16     elif rate <= 0:
+ 17         hours_to_limit = None
+ 18     else:
+ 19         hours_to_limit = max(trend.intercept - lower_limit, 0) / rate
+ 20     return DryingForecast(rate_per_hour=rate, hours_to_limit=hours_to_limit, r_squared=trend.r_squared)
+
+
+3.1.5 Правила безпеки та виявлення несправностей
+
+Перед створенням ручної команди сервер перевіряє чотири правила: об'єм не перевищує дозволений, грядка ще не досягла верхньої межі вологості, у баку залишиться резерв і добовий ліміт не буде перевищено. Якщо хоча б одне правило порушено, команду відхиляють із поясненням причини. В автоматичному плані ці обмеження враховано під час розрахунку. Команду, яку пристрій не виконав за шість годин, скасовують, адже за цей час стан ґрунту міг змінитися.
+Через годину після поливу сервер порівнює медіани показників до та після нього. Очікуваний приріст вологості визначають за формулою, оберненою до (3.3). Вологість вважають підвищеною, якщо досягнуто щонайменше 30 % очікуваного приросту, а витрату води з бака – підтвердженою, якщо рівень знизився щонайменше на половину об'єму поливу з урахуванням похибки датчика. Висновки для можливих поєднань ознак наведено в таблиці 3.1.
+
+Таблиця 3.1 – Визначення несправностей за результатом поливу
+Вологість зросла | Рівень бака знизився | Висновок
+так | так | полив виконано правильно
+ні | так | витік: вода не дійшла до грядки
+ні | ні | засмічення лінії або відмова насоса
+так | ні | несправність датчика рівня
+будь-яке значення | понад 150 % об'єму | витік води
+
+Якщо виявлено витік або засмічення, автоматичний полив грядки призупиняють, доки людина не підтвердить виконання задачі огляду.
+
+3.1.6 Автоматичний цикл, задачі та сповіщення
+
+Наведені методи об'єднує автоматичний цикл, який планувальник запускає що п'ять хвилин. Для кожного городу він послідовно скасовує прострочені команди, перевіряє результати поливів, будує план і створює команди, перевіряє зв'язок із пристроями та освітленість і супроводжує задачі догляду.
+Кожен город обробляють в окремій транзакції, тому помилка в одному з них не впливає на інші. Автоматично створену задачу призначають доглядачеві з найменшою кількістю відкритих задач. Про наближення строку виконавець отримує нагадування, а якщо задачу прострочено більш ніж на дванадцять годин, про це дізнається власник городу.
+Сповіщення зберігають у вигляді типу та параметрів, а текст формують під час читання мовою користувача, у його часовому поясі та одиницях вимірювання. Унікальний ключ події не дає надіслати те саме сповіщення двічі. Канал доставлення відокремлено інтерфейсом; на цьому етапі його замінює заглушка, яка записує факт надсилання до журналу сервера.
+Алгоритм автоматичного циклу показано на рисунку 3.2.
+
+Рисунок 3.2 – Діаграма діяльності: автоматичний цикл для городу
+
+Взаємодію сервісів, бази даних та IoT-пристрою під час автоматичного поливу показано на рисунку 3.3.
+
+Рисунок 3.3 – Діаграма взаємодії: автоматичний полив
+
+Накопичені дані узагальнює статистика: для кожної грядки та періоду (день, тиждень, місяць або сезон) обчислюють кількість поливів, об'єм води, витрату на одиницю площі, а також середню, найменшу та найбільшу вологість. Межі діб визначають за часовим поясом городу, а перший день тижня – за регіональними налаштуваннями користувача.
+
+3.2 Розробка функцій адміністрування
+
+Функції адміністрування доступні лише користувачам із роллю адміністратора. Їх поділено на керування обліковими записами та пристроями, керування бізнес-логікою, керування даними та спостереження за системою.
+
+3.2.1 Керування користувачами та пристроями
+
+Адміністратор шукає користувачів, змінює їхні ролі та блокує облікові записи. Стан облікового запису перевіряють під час кожного запиту, тому блокування діє негайно, а токени оновлення відкликають. Змінити власну роль, заблокувати себе або позбавити прав останнього активного адміністратора неможливо. Блокування пристрою робить його ключ недійсним, що потрібно, наприклад, у разі викрадення.
+
+3.2.2 Керування бізнес-логікою
+
+Роботу бізнес-логіки визначають 17 системних параметрів: розмір вікна фільтра, коефіцієнт згладжування, найбільший об'єм поливу, період прогнозу, інтервал планувальника тощо. Для кожного задано типове значення, допустимі межі та опис двома мовами. У БД зберігають лише змінені значення, тому типові можна оновлювати разом із програмою. Зміну параметрів подано в лістингу 3.4: зберігаються або всі передані значення, або жодного.
+
+Лістинг 3.4 – Зміна системних параметрів
+  1 def change(self, actor: User, values: Mapping[str, Any]) -> None:
+  2     """Validate and save the given parameters; either all of them are saved or none."""
+  3     unknown = set(values) - set(SystemParameters.model_fields)
+  4     if unknown:
+  5         raise InvalidValueError(", ".join(sorted(unknown)))
+  6     before = self.current()
+  7     try:
+  8         after = SystemParameters(**{**before.model_dump(), **values})
+  9     except ValidationError as error:
+ 10         raise InvalidValueError(", ".join(str(item["loc"][0]) for item in error.errors())) from error
+ 11     for key in values:
+ 12         old_value, new_value = getattr(before, key), getattr(after, key)
+ 13         if old_value != new_value:
+ 14             self.settings.save(key, new_value, actor.id)
+ 15             self.audit(actor, "setting.change", "system_setting", key, old=old_value, new=new_value)
+ 16     self.commit()
+
+Усі параметри можна експортувати у файл JSON та імпортувати на іншому сервері. Цикл автоматизації адміністратор може запустити поза розкладом.
+
+3.2.3 Резервне копіювання та відновлення даних
+
+Резервні копії створює штатна програма pg_dump: за розкладом або на вимогу адміністратора. Сервер зберігає задану кількість останніх копій. Файли доступні лише обліковому запису сервера, оскільки містять персональні дані, а пароль до СУБД передається через змінну середовища і не потрапляє до командного рядка.
+Відновлення є небезпечною операцією, тому передбачено такі засоби захисту:
+а) перед відновленням автоматично створюється страхова копія поточного стану;
+б) програма pg_restore працює в одній транзакції, тож після помилки дані залишаються незмінними;
+в) блокування на рівні СУБД не дає одночасно виконувати відновлення, копіювання та цикл автоматизації;
+г) після відновлення структуру БД оновлюють міграціями, бо копія може бути старішою за програму;
+д) усі сеанси завершуються, адже копія могла повернути вже відкликані токени.
+Порядок відновлення показано на рисунку 3.4, а його реалізацію наведено в лістингу 3.5.
+
+Рисунок 3.4 – Діаграма взаємодії: відновлення бази даних із резервної копії
+
+
+Лістинг 3.5 – Відновлення бази даних
+  1 def restore_backup(self, actor: User, name: str) -> None:
+  2     """Replace the database with the backup.
+  3
+  4     The current state is saved to a new backup first, so a wrong choice can be undone.
+  5     pg_restore works in one transaction: after a failure the data stay as they were.
+  6     """
+  7     path = self.path_of(name)
+  8     actor_id, actor_email = actor.id, actor.email
+  9     # An open transaction of this request would block dropping of the tables.
+ 10     self.session.rollback()
+ 11     with maintenance_lock(self.engine):
+ 12         safety_copy = self._dump()
+ 13         self._run_tool(
+ 14             "pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", str(path)
+ 15         )
+ 16         # The backup may be older than the current version of the database schema.
+ 17         configuration = alembic_config()
+ 18         with self.engine.begin() as connection:
+ 19             configuration.attributes["connection"] = connection
+ 20             command.upgrade(configuration, "head")
+ 21         # Pooled connections remember the structure of the dropped tables.
+ 22         self.engine.dispose()
+ 23         self._finish_restoring(actor_id, actor_email, name, safety_copy.name)
+
+
+3.2.4 Експорт та імпорт даних, керування сертифікатами
+
+Власник може зберегти налаштування городу, грядки та відкриті задачі у файл JSON і створити з нього новий город. Показники датчиків, статистика, журнал дій та довідник культур експортуються у форматі CSV; довідник культур також можна імпортувати. Файли CSV мають кодування UTF-8 із позначкою порядку байтів, щоб табличні процесори правильно відображали кирилицю, а значення, схожі на формули, екрануються.
+Адміністратор завантажує TLS-сертифікат разом із закритим ключем або створює самопідписаний для локальної мережі. Перед збереженням сервер перевіряє формат, строк дії та відповідність ключа сертифікату. Закритий ключ доступний для читання лише обліковому запису сервера і ніколи не повертається через API.
+
+3.2.5 Журнал дій та моніторинг
+
+До журналу потрапляють значущі дії користувачів, адміністраторів і самої системи: хто, коли та який об'єкт змінив. Моніторинг показує версії програми, СУБД і схеми БД, розмір бази, кількість користувачів і городів, стан пристроїв, витрату води за добу, кількість відкритих команд і прострочених задач та результат останнього циклу автоматизації.
+
+3.3 Програмна реалізація бізнес-логіки та функцій адміністрування
+
+Збережено поділ серверної частини на рівні, прийнятий у попередній роботі, і додано нові складові:
+а) пакет app/logic – математичні методи: фільтрування, розрахунок дози, розподіл води, прогноз, правила безпеки, виявлення несправностей, облік освітленості;
+б) сервіси планування поливу, автоматизації, сповіщень, статистики, експорту та імпорту, адміністрування, резервних копій і сертифікатів;
+в) модуль app/scheduler.py – планувальник, який працює у фоновому потоці та не затримує оброблення запитів;
+г) модуль app/integrations/notifier.py – інтерфейс каналу доставлення сповіщень.
+До бази даних додано таблиці audit_log (журнал дій), notifications (сповіщення) та system_settings (системні параметри), тож загалом вона містить 15 таблиць. Структуру БД тепер змінюють міграції Alembic, а під час запуску сервер перевіряє, чи відповідає їй версія програми.
+Прикладний програмний інтерфейс розширено з 50 до 87 операцій. Основні нові операції наведено в таблиці 3.2.
+
+Таблиця 3.2 – Основні нові операції прикладного програмного інтерфейсу
+Метод | Шлях | Призначення | Доступ
+Бізнес-логіка
+GET | /gardens/{id}/irrigation-plan | розрахунок плану поливу | учасник
+POST | /gardens/{id}/irrigation-plan/apply | створення команд за планом | доглядач
+GET | /beds/{id}/forecast | прогноз пересихання | учасник
+GET | /beds/{id}/light | добова освітленість | учасник
+GET | /notifications | сповіщення користувача | користувач
+GET | /gardens/{id}/statistics | статистика за період | учасник
+GET | /gardens/{id}/export | експорт городу | власник
+POST | /gardens/import | створення городу з файлу | користувач
+Адміністрування
+PATCH | /admin/users/{id} | зміна ролі, блокування | адміністратор
+PATCH | /admin/devices/{id} | блокування пристрою | адміністратор
+PUT | /admin/settings/{key} | зміна системного параметра | адміністратор
+POST | /admin/settings/import | імпорт параметрів | адміністратор
+POST | /admin/automation/run | запуск циклу автоматизації | адміністратор
+POST | /admin/backups | створення резервної копії | адміністратор
+POST | /admin/backups/{name}/restore | відновлення з копії | адміністратор
+PUT | /admin/certificate | завантаження сертифіката | адміністратор
+PUT | /admin/crop-profiles.csv | імпорт довідника культур | адміністратор
+GET | /admin/audit | журнал дій | адміністратор
+GET | /admin/monitoring | стан системи | адміністратор
+
+Повідомлення про помилки, тексти сповіщень і описи параметрів подано українською та англійською мовами. Фрагменти реалізації бізнес-логіки наведено в додатку А, функцій адміністрування – у додатку Б.
+
+3.4 Перевірка роботи серверної частини
+
+Розроблено 112 автоматизованих тестів, усі вони завершуються успішно. Математичні методи перевірено на прикладах із відомою відповіддю, сервіси та API – на окремій базі даних в оперативній пам'яті.
+Повний сценарій роботи виконано через HTTP-запити до сервера в контейнері Docker із СУБД PostgreSQL 16. Для нього створено демонстраційний город із чотирма грядками та показниками датчиків за три доби; в історії останнього поливу однієї з грядок відтворено витік. Результати перевірки наведено в таблиці 3.3.
+
+Таблиця 3.3 – Результати перевірки бізнес-логіки та функцій адміністрування
+Дія | Отриманий результат | Код стану
+Бізнес-логіка
+Розрахунок плану поливу | потреба 94,3 л, доступно 36 л; грядкам виділено 21,99, 7,29 та 6,72 л, четвертій полив не потрібен | 200
+Прогноз пересихання | швидкість 0,45 % за годину, R² = 0,999, нижньої межі буде досягнуто через 13,3 год | 200
+Ручний полив об'ємом 40 л | відхилено: у баку залишиться менше води, ніж резерв | 409
+Цикл автоматизації | створено дві команди, виявлено витік, призначено задачу огляду, надіслано 10 сповіщень | 200
+Повторний розрахунок плану | полив грядки з витоком призупинено | 200
+Виконання команд пристроєм | обидві команди завершено, подано 27,03 та 8,97 л | 200
+Читання сповіщень двома користувачами | тексти українською в літрах та англійською в галонах | 200
+Адміністрування
+Блокування користувача | його токен доступу одразу перестав діяти | 200; 401
+Блокування власного запису | операцію відхилено | 409
+Зміна параметра на недопустиме та допустиме значення | перше відхилено, друге збережено | 422; 200
+Створення копії та видалення городу | копію розміром 63 КБ створено, город недоступний | 201; 204; 404
+Відновлення з копії | дані повернуто за 3,4 с, страхову копію збережено | 204; 200
+Створення самопідписаного сертифіката | сертифікат збережено, закритий ключ не повернуто | 201
+Журнал дій та моніторинг | усі виконані операції записано, показники відповідають стану системи | 200
+
+Правильність розподілу підтверджує обчислення за формулою (3.6). Для томатів дефіцит дорівнює 23,54 %, пріоритет – 3; для салату – 23,42 % і 1; для пряних трав – 21,59 % і 1. Сума зважених дефіцитів становить 115,63, тому частка томатів дорівнює 36 · 70,62 / 115,63 = 21,99 л, що збігається з відповіддю сервера.
+Посилання на відеозапис перевірки та програмний код наведено в додатку В.
+
+3.5 Висновки
+
+У ході виконання лабораторної роботи розроблено бізнес-логіку та функції адміністрування серверної частини програмної системи «BedWise». Бізнес-логіка ґрунтується на математичних методах оброблення даних: медіанному фільтруванні, експоненційному згладжуванні, методі найменших квадратів, чисельному інтегруванні та пропорційному розподілі обмеженого ресурсу. На їх основі система сама призначає полив, прогнозує пересихання ґрунту, виявляє витоки та відмови обладнання і залучає людину, коли це потрібно.
+Функції адміністрування охоплюють керування користувачами, пристроями та параметрами бізнес-логіки, резервне копіювання та відновлення, експорт та імпорт даних і налаштувань, керування сертифікатами, журнал дій і моніторинг. Відновлення даних захищено страховою копією, єдиною транзакцією та взаємним блокуванням операцій.
+Роботу серверної частини описано діаграмами діяльності та взаємодії й підтверджено автоматизованими тестами та перевіркою з СУБД PostgreSQL. Підготовлений інтерфейс команд з імпульсним поливом є основою для розроблення програмного забезпечення IoT-пристрою в наступній лабораторній роботі.
+
+
+ДОДАТОК А
+Програмний код бізнес-логіки
+
+
+А.1 Фільтрування та згладжування показників (app/logic/signals.py)
+
+  1 def median_filter(values: Sequence[float], window: int) -> list[float]:
+  2     """Replace every value with the median of its neighbourhood, which removes single outliers.
+  3
+  4     The window is centred and is cut at the edges, so the length of the series does not change.
+  5     """
+  6     half = window // 2
+  7     return [median(values[max(0, index - half) : index + half + 1]) for index in range(len(values))]
+  8
+  9
+ 10 def exponential_moving_average(values: Sequence[float], alpha: float) -> float:
+ 11     """Smoothed last value of the series: S(i) = alpha * x(i) + (1 - alpha) * S(i-1)."""
+ 12     if not values:
+ 13         raise ValueError("the series is empty")
+ 14     smoothed = values[0]
+ 15     for value in values[1:]:
+ 16         smoothed = alpha * value + (1 - alpha) * smoothed
+ 17     return smoothed
+
+
+А.2 Метод найменших квадратів і поправка на освітленість (app/logic/forecast.py)
+
+  1 def fit_line(points: Sequence[tuple[float, float]]) -> LinearTrend | None:
+  2     """Least squares line through the points; None if it is not defined."""
+  3     count = len(points)
+  4     if count < 2:
+  5         return None
+  6     mean_x = sum(x for x, _ in points) / count
+  7     mean_y = sum(y for _, y in points) / count
+  8     variance_x = sum((x - mean_x) ** 2 for x, _ in points)
+  9     if variance_x == 0:
+ 10         return None
+ 11     covariance = sum((x - mean_x) * (y - mean_y) for x, y in points)
+ 12     slope = covariance / variance_x
+ 13     intercept = mean_y - slope * mean_x
+ 14     total = sum((y - mean_y) ** 2 for _, y in points)
+ 15     residual = sum((y - (slope * x + intercept)) ** 2 for x, y in points)
+ 16     return LinearTrend(slope, intercept, r_squared=1 - residual / total if total > 0 else 0.0)
+ 17
+ 18
+ 19 def light_factor(last_day_sum: float | None, average_daily_sum: float | None) -> float:
+ 20     """Correction of the drying rate: the soil dries faster after days brighter than usual."""
+ 21     if last_day_sum is None or not average_daily_sum:
+ 22         return 1.0
+ 23     factor = 1 + LIGHT_SENSITIVITY * (last_day_sum / average_daily_sum - 1)
+ 24     return min(max(factor, LIGHT_FACTOR_MIN), LIGHT_FACTOR_MAX)
+
+
+А.3 Виявлення несправностей (app/logic/anomalies.py)
+
+  1 def classify_watering(
+  2     *, volume_l: float, expected_gain: float, actual_gain: float | None, tank_drop_l: float | None
+  3 ) -> WateringAnomaly | None:
+  4     """Compare the actual effect of watering with the expected one.
+  5
+  6     moisture rose | tank dropped | conclusion
+  7     yes           | yes          | no anomaly
+  8     no            | yes          | leak: water did not reach the bed
+  9     no            | no or unknown| clogged line or a pump failure
+ 10     yes           | no           | fault of the level sensor
+ 11     any           | too much     | leak
+ 12     """
+ 13     if tank_drop_l is not None and tank_drop_l > volume_l * MAX_DROP_SHARE + LEVEL_TOLERANCE_L:
+ 14         return WateringAnomaly.LEAK
+ 15     if actual_gain is None or expected_gain < MIN_JUDGED_GAIN:
+ 16         return None
+ 17     moisture_rose = actual_gain >= expected_gain * MIN_GAIN_SHARE
+ 18     if tank_drop_l is None:
+ 19         return None if moisture_rose else WateringAnomaly.CLOGGED_LINE
+ 20     tank_dropped = tank_drop_l + LEVEL_TOLERANCE_L >= volume_l * MIN_DROP_SHARE and tank_drop_l > 0
+ 21     if moisture_rose:
+ 22         return None if tank_dropped else WateringAnomaly.SENSOR_FAULT
+ 23     return WateringAnomaly.LEAK if tank_dropped else WateringAnomaly.CLOGGED_LINE
+
+
+А.4 Побудова плану поливу (app/services/irrigation.py)
+
+  1 def build_plan(self, garden: Garden, now: datetime) -> GardenPlan:
+  2     """Find dry beds, calculate their doses and divide the available water between them."""
+  3     parameters = SystemSettingsService(self.session).current()
+  4     reader = GardenStateReader(self.session, parameters, now)
+  5     tank_level, used_today = reader.tank_level(garden), reader.used_today(garden)
+  6     # Water of open commands is still in the tank but is already promised.
+  7     free_level = tank_level - reader.reserved_by_commands(garden) if tank_level is not None else None
+  8     available = available_water_l(
+  9         daily_limit_l=garden.daily_limit_l,
+ 10         used_today_l=used_today,
+ 11         tank_level_l=free_level,
+ 12         reserve_l=garden.reserve_l,
+ 13     )
+ 14     busy_beds = {command.bed_id for command in self.commands.list_open_for_garden(garden.id)}
+ 15     states = [reader.bed_state(bed) for bed in self.beds.list_for_garden(garden.id)]
+ 16     suspended_beds = self._suspended_beds(garden)
+ 17     decisions = [decide(state, reader, busy_beds, suspended_beds) for state in states]
+ 18     demands = {
+ 19         state.bed.id: water_demand(state, parameters)
+ 20         for state, decision in zip(states, decisions, strict=True)
+ 21         if decision == BedDecision.WATER
+ 22     }
+ 23     allocation = distribute_water(list(demands.values()), available)
+ 24     beds = [
+ 25         plan_bed(state, demands[state.bed.id], allocation[state.bed.id], parameters)
+ 26         if decision == BedDecision.WATER
+ 27         else BedPlan(state, decision)
+ 28         for state, decision in zip(states, decisions, strict=True)
+ 29     ]
+ 30     return GardenPlan(garden, now, tank_level, used_today, available, beds)
+ 31
+ 32
+ 33 def decide(
+ 34     state: BedState, reader: GardenStateReader, busy_beds: set[int], suspended_beds: set[int]
+ 35 ) -> BedDecision:
+ 36     """Watering starts only below the lower limit and only on fresh data."""
+ 37     if state.lower_limit is None or state.upper_limit is None:
+ 38         return BedDecision.NO_TARGET
+ 39     if state.sensor is None or state.sensor.device.status != DeviceStatus.ACTIVE:
+ 40         return BedDecision.NO_DEVICE
+ 41     if state.bed.id in busy_beds:
+ 42         return BedDecision.COMMAND_OPEN
+ 43     if state.bed.id in suspended_beds:
+ 44         return BedDecision.SUSPENDED
+ 45     if state.moisture is None or state.measured_at is None:
+ 46         return BedDecision.NO_DATA
+ 47     if reader.is_stale(state.measured_at):
+ 48         return BedDecision.STALE_DATA
+ 49     return BedDecision.WATER if state.moisture <= state.lower_limit else BedDecision.IN_RANGE
+ 50
+ 51
+ 52 def water_demand(state: BedState, parameters: SystemParameters) -> WaterDemand:
+ 53     """Dose up to the upper moisture limit, not bigger than one watering may be."""
+ 54     dose = water_dose_l(state.moisture, state.upper_limit, state.root_depth_m, state.bed.area_m2)
+ 55     return WaterDemand(
+ 56         bed_id=state.bed.id,
+ 57         need_l=min(dose, parameters.max_single_volume_l),
+ 58         deficit=state.upper_limit - state.moisture,
+ 59         priority=state.priority,
+ 60     )
+ 61
+ 62
+ 63 def plan_bed(
+ 64     state: BedState, demand: WaterDemand, allocated_l: float, parameters: SystemParameters
+ 65 ) -> BedPlan:
+ 66     """Turn the allocated volume into pump pulses; a negligible volume is not worth a pump start."""
+ 67     volume = round(allocated_l, 2)
+ 68     if volume <= 0 or volume < parameters.min_dose_l:
+ 69         return BedPlan(state, BedDecision.NO_WATER, need_l=demand.need_l)
+ 70     pump_flow = state.sensor.device.pump_flow_lpm
+ 71     pulses = split_into_pulses(volume, state.bed.area_m2, state.bed.soil_type, pump_flow)
+ 72     return BedPlan(state, BedDecision.WATER, demand.need_l, volume, pulses)
+
+
+А.5 Цикл автоматизації (app/services/automation.py)
+
+  1 def run_cycle(self) -> CycleResult:
+  2     """Process all gardens; a failure in one garden does not stop the others."""
+  3     for garden_id in [garden.id for garden in self.gardens.list_all()]:
+  4         before = self.result.model_copy()
+  5         try:
+  6             self._process_garden(self.gardens.get(garden_id))
+  7             self.commit()
+  8             self.notifications.deliver()
+  9         except Exception:
+ 10             logger.exception("Automation cycle failed for garden %s", garden_id)
+ 11             self.session.rollback()
+ 12             self.notifications.discard()
+ 13             self.result = before
+ 14             self.result.failed_gardens += 1
+ 15         self.result.gardens += 1
+ 16     return self.result
+ 17
+ 18
+ 19 def _process_garden(self, garden: Garden) -> None:
+ 20     self.gardens.lock(garden.id)
+ 21     self._expire_commands(garden)
+ 22     self._check_waterings(garden)
+ 23     self._plan_watering(garden)
+ 24     self._check_devices(garden)
+ 25     self._check_light(garden)
+ 26     self._follow_up_tasks(garden)
+ 27
+ 28
+ 29 def _check_waterings(self, garden: Garden) -> None:
+ 30     """Compare moisture and the tank level before and after every new watering."""
+ 31     delay = timedelta(minutes=self.parameters.watering_check_delay_min)
+ 32     for event in self.events.list_unchecked(garden.id, self.now - delay):
+ 33         end = event.started_at + timedelta(seconds=event.duration_s)
+ 34         if self.now < end + delay:
+ 35             continue
+ 36         bed = self.beds.get(event.bed_id)
+ 37         gain = self._change(self.sensors.find_soil_sensor_of_bed(bed.id), event, end + delay / 2)
+ 38         if gain is None and self.now - end < CHECK_DEADLINE:
+ 39             continue  # readings may arrive later from the buffer of the device
+ 40         level_change = self._change(self.sensors.find_level_sensor(garden.id), event, end)
+ 41         event.checked_at = self.now
+ 42         event.anomaly = classify_watering(
+ 43             volume_l=event.volume_l,
+ 44             expected_gain=expected_moisture_gain(event.volume_l, root_depth_m(bed), bed.area_m2),
+ 45             actual_gain=gain,
+ 46             tank_drop_l=-level_change if level_change is not None else None,
+ 47         )
+ 48         self.result.waterings_checked += 1
+ 49         if event.anomaly is not None:
+ 50             self._report_anomaly(garden, bed, event, event.anomaly)
+
+
+ДОДАТОК Б
+Програмний код функцій адміністрування
+
+
+Б.1 Зміна ролі та блокування користувача (app/services/administration.py)
+
+  1 def update_user(self, actor: User, user_id: int, payload: UserAdminUpdate) -> User:
+  2     """Change the role or block the account; at least one active administrator must remain."""
+  3     admins = self.users.lock_admins()
+  4     user = self.users.get(user_id)
+  5     changes = {
+  6         name: value
+  7         for name, value in payload.model_dump(exclude_none=True).items()
+  8         if value != getattr(user, name)
+  9     }
+ 10     if not changes:
+ 11         return user
+ 12     if user.id == actor.id:
+ 13         raise ConflictError("own_account")
+ 14     loses_admin_rights = changes.get("role") == UserRole.USER or changes.get("is_active") is False
+ 15     if loses_admin_rights and [admin.id for admin in admins] == [user.id]:
+ 16         raise ConflictError("last_admin")
+ 17     self.users.update(user, changes)
+ 18     if changes.get("is_active") is False:
+ 19         self.refresh_tokens.revoke_all_for_user(user.id, utc_now())
+ 20     self.audit(actor, "user.update", "user", user.id, **changes)
+ 21     self.commit()
+ 22     return user
+
+
+Б.2 Створення резервної копії (app/services/backups.py)
+
+  1 def _dump(self) -> BackupRead:
+  2     self.directory.mkdir(parents=True, exist_ok=True)
+  3     # The system clock may be coarse, so two backups in a row could get the same name.
+  4     while (path := self.directory / utc_now().strftime(NAME_FORMAT)).exists():
+  5         time.sleep(0.01)
+  6     # An interrupted dump never looks like a finished backup: the file gets its name at the end.
+  7     draft = path.with_suffix(".part")
+  8     # The dump contains personal data, so other accounts of the computer must not read it.
+  9     draft.touch(mode=0o600)
+ 10     try:
+ 11         self._run_tool("pg_dump", "--format=custom", "--no-owner", f"--file={draft}")
+ 12         draft.rename(path)
+ 13     finally:
+ 14         draft.unlink(missing_ok=True)
+ 15     return _backup_read(path)
+ 16
+ 17
+ 18 def _run_tool(self, tool: str, *arguments: str) -> None:
+ 19     """Run the program; the password goes through the environment, not through the command line."""
+ 20     if not self.is_available():
+ 21         raise BackupUnavailableError()
+ 22     url = self.engine.url
+ 23     environment = {
+ 24         **os.environ,
+ 25         "PGHOST": url.host or "localhost",
+ 26         "PGPORT": str(url.port or 5432),
+ 27         "PGUSER": url.username or "",
+ 28         "PGPASSWORD": url.password or "",
+ 29         "PGOPTIONS": f"-c lock_timeout={LOCK_TIMEOUT_MS}",
+ 30     }
+ 31     try:
+ 32         subprocess.run(
+ 33             [tool, f"--dbname={url.database}", *arguments],
+ 34             env=environment,
+ 35             check=True,
+ 36             capture_output=True,
+ 37             text=True,
+ 38             timeout=TOOL_TIMEOUT_S,
+ 39         )
+ 40     except subprocess.CalledProcessError as error:
+ 41         logger.error("%s failed: %s", tool, error.stderr.strip())
+ 42         raise BackupError() from error
+ 43     except (OSError, subprocess.TimeoutExpired) as error:
+ 44         logger.error("%s did not finish: %s", tool, type(error).__name__)
+ 45         raise BackupError() from error
+
+
+Б.3 Взаємне блокування операцій обслуговування (app/core/maintenance.py)
+
+  1 @contextmanager
+  2 def maintenance_lock(engine: Engine) -> Iterator[None]:
+  3     """Hold the lock for the duration of the operation or raise ConflictError if it is taken.
+  4
+  5     The PostgreSQL advisory lock is shared by all server processes. The connection works in the
+  6     autocommit mode, so it keeps no open transaction that would block restoring of the database.
+  7     """
+  8     if not _process_lock.acquire(blocking=False):
+  9         raise ConflictError("maintenance_running")
+ 10     try:
+ 11         if engine.dialect.name != "postgresql":
+ 12             yield
+ 13             return
+ 14         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+ 15             parameters = {"id": ADVISORY_LOCK_ID}
+ 16             if not connection.scalar(text("SELECT pg_try_advisory_lock(:id)"), parameters):
+ 17                 raise ConflictError("maintenance_running")
+ 18             try:
+ 19                 yield
+ 20             finally:
+ 21                 connection.execute(text("SELECT pg_advisory_unlock(:id)"), parameters)
+ 22     finally:
+ 23         _process_lock.release()
+
+
+Б.4 Завантаження TLS-сертифіката (app/services/certificates.py)
+
+  1 def upload(self, actor: User, payload: CertificateUpload) -> CertificateRead:
+  2     """Check the certificate and the key before they replace the current ones."""
+  3     chain = _parse_chain(payload.certificate_pem.encode())
+  4     key = _parse_key(payload.private_key_pem.encode())
+  5     certificate = chain[0]
+  6     if _public_bytes(certificate.public_key()) != _public_bytes(key.public_key()):
+  7         raise CertificateError("key_mismatch")
+  8     if not certificate.not_valid_before_utc <= utc_now() < certificate.not_valid_after_utc:
+  9         raise CertificateError("expired")
+ 10     return self._save(actor, "certificate.upload", chain, key)
+
+
+ДОДАТОК В
+Посилання
+
+
+В.1 Посилання на відео YouTube
+
+https://youtu.be/oWdfUhTvh7Y?t=505
+
+В.2 Посилання на GitHub репозиторій
+
+https://github.com/NureZozuliaDanylo/ark-pzpi-24-1-zozulia-danylo/tree/main/Lab3

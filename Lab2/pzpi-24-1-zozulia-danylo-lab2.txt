@@ -1,0 +1,788 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра Програмної інженерії
+
+Звіт
+з лабораторної роботи №2
+з дисципліни: «Аналіз та рефакторинг коду»
+з теми: «Розробка бази даних для серверної частини програмної системи та прикладного програмного інтерфейсу (API)»
+
+Виконав:                                Перевірив:
+ст. гр. ПЗПІ-24-1                       доцент кафедри ПІ
+Зозуля Данило                           Лещинський В. О.
+
+Харків – 2026
+
+
+2 РОЗРОБКА БАЗИ ДАНИХ ДЛЯ СЕРВЕРНОЇ ЧАСТИНИ ПРОГРАМНОЇ СИСТЕМИ ТА ПРИКЛАДНОГО ПРОГРАМНОГО ІНТЕРФЕЙСУ (API)
+
+
+2.1 Розробка будови програмної системи
+
+Програмна система «BedWise» призначена для керування роботизованим доглядом за грядками: вона накопичує показники датчиків, передає пристроям команди поливу та допомагає учасникам городу планувати задачі догляду. Систему побудовано за клієнт-серверною моделлю, у якій клієнти користувачів та IoT-пристрої взаємодіють із центральним сервером через прикладний програмний інтерфейс.
+До складу програмної системи входять такі компоненти:
+а) серверна частина – зберігає дані, перевіряє права доступу та надає єдиний інтерфейс усім клієнтам;
+б) система керування базами даних (СУБД) PostgreSQL 16 – забезпечує надійне зберігання даних, транзакції та контроль цілісності;
+в) IoT-пристрій на мікроконтролері ESP32 – вимірює вологість ґрунту, освітленість і рівень води та керує насосом;
+г) клієнт користувача – надсилає запити до API; у цій роботі його роль виконує інтерактивна документація Swagger UI, а вебклієнт і мобільний клієнт заплановано в наступних версіях системи.
+Для реалізації серверної частини обрано такі програмні засоби:
+а) мова програмування Python 3.12 – має розвинені засоби анотування типів та бібліотеки математичної обробки даних, потрібні для подальшої реалізації бізнес-логіки;
+б) вебфреймворк FastAPI – перевіряє типи даних у запитах, надає механізм впровадження залежностей та автоматично формує специфікацію API;
+в) засіб об'єктно-реляційного відображення (ORM) SQLAlchemy 2 із драйвером psycopg 3 – дає змогу працювати з таблицями бази даних як з класами та захищає від SQL-ін'єкцій завдяки параметризованим запитам;
+г) бібліотека Pydantic 2 – описує структури запитів і відповідей та правила їх перевірки;
+д) бібліотеки bcrypt і PyJWT – виконують хешування паролів і підписування токенів доступу;
+е) платформа Docker – забезпечує однакове середовище виконання сервера та СУБД.
+Серверну частину поділено на рівні, кожен з яких має одну відповідальність і звертається лише до нижчих рівнів:
+а) рівень API (app/api) – приймає HTTP-запити, автентифікує клієнта, викликає відповідний сервіс і повертає відповідь;
+б) рівень сервісів (app/services) – виконує операції предметної області, перевіряє права доступу та визначає межі транзакцій;
+в) рівень репозиторіїв (app/repositories) – містить усі запити до бази даних;
+г) рівень моделей (app/models) – описує таблиці, зв'язки та обмеження цілісності;
+д) схеми (app/schemas) – описують формат запитів і відповідей незалежно від структури таблиць;
+е) спільні засоби (app/core) – налаштування, підключення до БД, засоби безпеки, обробка помилок і робота з часом.
+Такий поділ спрощує супровід і тестування: зміна способу зберігання даних не впливає на API, а бізнес-логіку наступної роботи можна додати на рівні сервісів без зміни маршрутизаторів.
+Взаємодію компонентів і внутрішню будову серверної частини показано на діаграмі компонентів (див. рис. 2.1).
+
+Рисунок 2.1 – Діаграма компонентів програмної системи
+
+
+2.2 UML діаграма прецедентів
+
+Діаграма прецедентів визначає функції серверної частини, доступні кожному актору (див. рис. 2.2). У системі виділено таких акторів:
+а) гість – незареєстрований відвідувач, який може:
+    1) зареєструватися, надавши обов'язкову згоду на обробку персональних даних;
+    2) увійти до системи;
+б) користувач – автентифікований відвідувач, який може:
+    1) оновити або завершити сеанс роботи;
+    2) керувати своїм профілем, мовою, системою одиниць і часовим поясом;
+    3) експортувати або видалити свої персональні дані;
+    4) створити город і стати його власником;
+в) глядач – учасник городу, який переглядає грядки, пристрої, задачі, вимірювання та історію поливу;
+г) доглядач – має права глядача, а також запускає ручний полив, створює, змінює та підтверджує задачі догляду;
+д) власник городу – має права доглядача, а також керує городом, грядками, учасниками, пристроями та датчиками;
+е) адміністратор – має доступ до всіх городів і керує довідником культур;
+ж) IoT-пристрій – отримує налаштування та команди поливу, передає вимірювання, підтверджує виконання команд і повідомляє про автономний полив.
+Ролі глядача, доглядача та власника діють у межах окремого городу, тому одна особа може бути власником одного городу та доглядачем іншого. Відношення узагальнення між акторами показують, що кожна наступна роль успадковує права попередньої.
+
+Рисунок 2.2 – Діаграма прецедентів серверної частини
+
+
+2.3 ER діаграма даних
+
+Концептуальну модель даних подано у вигляді ER-діаграми в нотації «вороняча лапка» (див. рис. 2.3).
+
+Рисунок 2.3 – ER-діаграма даних
+
+Модель містить дванадцять сутностей:
+а) «Користувач» – обліковий запис із системною роллю, мовними та регіональними налаштуваннями й датою згоди на обробку даних;
+б) «Сеанс користувача» – токен оновлення, за яким продовжується робота без повторного введення пароля;
+в) «Город» – ділянка з власним часовим поясом, джерелом води та обмеженнями її витрати; є центральною сутністю моделі;
+г) «Участь у городі» – асоціативна сутність, що реалізує зв'язок «багато до багатьох» між користувачами та городами й зберігає роль учасника;
+д) «Профіль культури» – довідкові дані про рекомендований діапазон вологості, глибину кореневої зони та пріоритет культури;
+е) «Грядка» – зона поливу, що належить городу та може мати власний діапазон вологості замість рекомендованого;
+ж) «Пристрій» – IoT-контролер із серійним номером, хешем ключа доступу та продуктивністю насоса;
+и) «Датчик» – вимірювальний канал пристрою з калібрувальними значеннями; може бути прив'язаний до грядки;
+к) «Вимірювання» – показник датчика у певний момент часу;
+л) «Команда поливу» – завдання, яке сервер передає пристрою, та стан його виконання;
+м) «Подія поливу» – факт поливу з тривалістю та об'ємом води; виникає після виконання команди або автономного поливу;
+н) «Задача догляду» – робота для учасників городу з терміном, виконавцем і станом.
+
+2.4 Розробка бази даних (БД) програмної системи
+
+Базу даних розроблено на основі реляційної СУБД PostgreSQL. Застосовано підхід, за якого схему описано класами ORM-моделей, а команди створення таблиць формуються з них автоматично. Завдяки цьому опис даних у програмному коді та структура БД завжди узгоджені. Команди створення таблиць наведено в додатку А.
+Структуру БД приведено до третьої нормальної форми:
+а) 1НФ – усі атрибути атомарні; учасників городу, датчики пристрою та вимірювання винесено в окремі таблиці;
+б) 2НФ – у таблиці garden_members зі складеним первинним ключем (garden_id, user_id) атрибути role та joined_at залежать від усього ключа, а решта таблиць має простий ключ;
+в) 3НФ – відсутні транзитивні залежності між неключовими атрибутами: рекомендований діапазон вологості зберігається лише в довіднику культур, а часовий пояс і джерело води – лише в таблиці городів.
+У таблиці measurements поряд із сирим показником зберігається нормалізоване значення. Це свідоме рішення: калібрувальні значення датчика можуть змінитися, а історія вимірювань має залишитися незмінною.
+Цілісність даних забезпечують такі засоби СУБД:
+а) зовнішні ключі з правилом ON DELETE CASCADE – видалення городу призводить до видалення його грядок, пристроїв, вимірювань і задач;
+б) зовнішні ключі з правилом ON DELETE SET NULL – видалення користувача не знищує створених ним команд і задач, а видалення профілю культури не знищує грядок;
+в) обмеження UNIQUE – унікальними є електронна пошта, серійний номер пристрою, назва грядки в межах городу та канал датчика в межах пристрою;
+г) обмеження CHECK – перевіряють допустимі значення переліків, додатність площі грядки та об'єму поливу, порядок меж вологості.
+Найбільшою таблицею є measurements, оскільки кожен датчик за типових налаштувань передає показники що 15 хвилин. Для неї використано ключ типу BIGINT і складений індекс (sensor_id, measured_at), який прискорює вибірку показників датчика за період. Складені індекси створено також для історії поливу грядки та для переліку задач городу за станом і терміном.
+Вимоги інтернаціоналізації та захисту даних враховано на рівні БД:
+а) моменти часу зберігаються у форматі UTC у стовпцях типу TIMESTAMP WITH TIME ZONE, а часові пояси користувача та городу – як ідентифікатори бази IANA;
+б) назви культур зберігаються українською та англійською мовами, текстові дані – у кодуванні UTF-8;
+в) паролі зберігаються як хеші bcrypt, а ключі пристроїв і токени оновлення – як хеші SHA-256;
+г) місце розташування городу зберігається з точністю до міста, що відповідає принципу мінімізації персональних даних.
+
+2.5 Діаграма структури БД
+
+Фізичну структуру бази даних наведено на рисунку 2.4. Вона містить дванадцять таблиць і дев'ятнадцять зовнішніх ключів. Для кожного стовпця вказано тип даних, обов'язковість та участь у ключах і обмеженнях.
+
+Рисунок 2.4 – Діаграма структури бази даних
+
+
+2.6 Розробка функцій роботи з БД
+
+Функції роботи з БД розроблено на основі ORM SQLAlchemy. Кожній таблиці відповідає клас-сутність, атрибути якого описують стовпці, обмеження та зв'язки. Приклад такого класу наведено в лістингу 2.1.
+
+Лістинг 2.1 – Клас-сутність «Грядка»
+  1 class Bed(CreatedAtMixin, Base):
+  2     """Garden bed (watering zone)."""
+  3
+  4     __tablename__ = "beds"
+  5     __table_args__ = (
+  6         UniqueConstraint("garden_id", "name", name="uq_beds_garden_name"),
+  7         CheckConstraint("area_m2 > 0", name="ck_beds_area"),
+  8     )
+  9
+ 10     id: Mapped[int] = mapped_column(primary_key=True)
+ 11     garden_id: Mapped[int] = mapped_column(ForeignKey("gardens.id", ondelete="CASCADE"), index=True)
+ 12     crop_profile_id: Mapped[int | None] = mapped_column(ForeignKey("crop_profiles.id", ondelete="SET NULL"))
+ 13     name: Mapped[str] = mapped_column(String(100))
+ 14     area_m2: Mapped[float] = mapped_column(Float)
+ 15     soil_type: Mapped[SoilType] = mapped_column(enum_column(SoilType), default=SoilType.LOAM)
+ 16     # Optional overrides of the crop profile range set by the user.
+ 17     moisture_min: Mapped[float | None] = mapped_column(Float)
+ 18     moisture_max: Mapped[float | None] = mapped_column(Float)
+ 19
+ 20     garden: Mapped[Garden] = relationship(back_populates="beds")
+ 21     crop_profile: Mapped[CropProfile | None] = relationship()
+
+Спільні операції реалізовано в узагальненому класі Repository, параметром якого є тип сутності (додаток Б, підрозділ Б.1). Репозиторії окремих сутностей успадковують ці операції та додають власні запити. Розроблено такі групи функцій:
+а) спільні операції (Repository):
+    1) get, find, find_one – пошук запису за первинним ключем або значеннями стовпців;
+    2) list – посторінкова вибірка з фільтрами та впорядкуванням;
+    3) create, add, update, delete – створення, зміна та видалення запису;
+    4) flush – надсилання змін до БД і перетворення порушень цілісності на прикладні помилки;
+б) користувачі та сеанси (UserRepository, RefreshTokenRepository):
+    1) find_by_email – пошук користувача за електронною поштою;
+    2) find_by_hash – пошук токена оновлення за його хешем;
+    3) revoke_all_for_user – відкликання всіх сеансів користувача;
+в) городи та учасники (GardenRepository, GardenMemberRepository):
+    1) list_for_member – городи, у яких користувач є учасником;
+    2) find_membership – роль користувача в городі;
+    3) owned_garden_ids, list_other_members – перевірка наявності інших власників перед видаленням облікового запису;
+г) пристрої та вимірювання (DeviceRepository, SensorRepository, MeasurementRepository):
+    1) find_by_key_hash – пошук пристрою за хешем ключа доступу;
+    2) find_soil_sensor_of_bed – датчик вологості, прив'язаний до грядки;
+    3) add_many – пакетне збереження вимірювань;
+    4) list_for_sensor – показники датчика за період;
+д) полив і задачі (WateringCommandRepository, WateringEventRepository, CareTaskRepository):
+    1) list_pending_for_device – команди, які ще не передано пристрою;
+    2) list_for_bed – історія команд і подій поливу грядки;
+    3) list_for_garden – задачі городу за станом і терміном.
+Приклад запиту до БД наведено в лістингу 2.2: умови вибірки додаються лише для заданих меж періоду, а найновіші показники повертаються першими.
+
+Лістинг 2.2 – Вибірка показників датчика за період
+  1 def list_for_sensor(
+  2     self,
+  3     sensor_id: int,
+  4     *,
+  5     date_from: datetime | None,
+  6     date_to: datetime | None,
+  7     limit: int,
+  8     offset: int,
+  9 ) -> Sequence[Measurement]:
+ 10     """Readings of a sensor for a period (UTC bounds), newest first."""
+ 11     statement = select(Measurement).where(Measurement.sensor_id == sensor_id)
+ 12     if date_from is not None:
+ 13         statement = statement.where(Measurement.measured_at >= date_from)
+ 14     if date_to is not None:
+ 15         statement = statement.where(Measurement.measured_at <= date_to)
+ 16     return self.list(statement, order_by=(Measurement.measured_at.desc(),), limit=limit, offset=offset)
+
+Репозиторії надсилають зміни до БД, але не завершують транзакцію. Її завершує сервіс після виконання всієї операції, тому операція з кількома змінами є неподільною. Наприклад, зміна стану команди та створення події поливу зберігаються разом або не зберігаються взагалі.
+
+2.7 Розробка API для взаємодії серверної частини з клієнтами
+
+Для взаємодії з клієнтами розроблено API в архітектурному стилі REST. Дані передаються протоколом HTTP у форматі JSON, а всі маршрути предметної області мають префікс /api/v1, що дає змогу розвивати API без порушення роботи наявних клієнтів. Маршрути побудовано за ресурсним принципом: вкладені ресурси створюються в межах батьківського, наприклад /gardens/{id}/beds, а звернення до наявного ресурсу виконується за його ідентифікатором, наприклад /beds/{id}.
+Під час проєктування API прийнято такі рішення:
+а) автентифікація користувачів – короткостроковий токен доступу JWT у заголовку Authorization та довгостроковий токен оновлення;
+б) автентифікація пристроїв – індивідуальний ключ у заголовку X-Device-Key; ключ показується лише один раз під час реєстрації пристрою;
+в) розмежування доступу – за роллю учасника городу; якщо користувач не є учасником, сервер повертає код 404, щоб не розкривати існування чужого городу;
+г) локалізація – повідомлення про помилки повертаються українською або англійською мовою залежно від заголовка Accept-Language;
+д) робота з часом – вхідні позначки часу з будь-яким зміщенням перетворюються на UTC;
+е) обмеження навантаження – списки повертаються посторінково за параметрами limit та offset, а розмір пакета вимірювань обмежено.
+Усі помилки мають однакову структуру: код, придатний для програмної обробки, та повідомлення для користувача.
+Взаємодія IoT-пристрою із сервером складається з таких кроків:
+а) пристрій отримує налаштування: інтервал вимірювань, продуктивність насоса, обмеження витрати води та межі вологості для кожного датчика;
+б) пристрій передає накопичені показники одним пакетом;
+в) сервер нормалізує показники та зберігає їх у БД;
+г) пристрій запитує команди поливу, після чого їхній стан змінюється на «надіслано»;
+д) пристрій виконує полив і надсилає підтвердження, а сервер завершує команду та створює подію поливу.
+Показник ємнісного датчика перетворюється на вологість ґрунту за двоточковим калібруванням:
+
+W = (Rс − R) / (Rс − Rв) · 100,    (2.1)
+
+де W – вологість ґрунту, %; R – сирий показник датчика; Rс – показник у сухому повітрі; Rв – показник у воді.
+Результат обмежується діапазоном від 0 до 100 %. Наприклад, для Rс = 3000, Rв = 1200 та R = 2400 вологість становить 33,33 %.
+
+2.8 Створення специфікації розробленого API
+
+Специфікацію API у форматі OpenAPI 3.1 фреймворк FastAPI формує автоматично на основі маршрутів, схем запитів і відповідей та коментарів у програмному коді. Інтерактивна документація Swagger UI доступна за адресою /docs, а машиночитаний опис – за адресою /openapi.json. Перелік операцій API наведено в таблиці 2.1; шляхи вказано без префікса /api/v1. У стовпці «Доступ» зазначено найнижчу роль, якій дозволено операцію.
+
+Таблиця 2.1 – Операції прикладного програмного інтерфейсу
+Метод | Шлях | Призначення | Доступ
+Автентифікація та сеанси
+POST | /auth/register | реєстрація користувача | гість
+POST | /auth/login | вхід і отримання пари токенів | гість
+POST | /auth/refresh | оновлення пари токенів | гість
+POST | /auth/logout | завершення сеансу | гість
+Профіль і персональні дані
+GET | /users/me | перегляд профілю | користувач
+PATCH | /users/me | зміна профілю та налаштувань | користувач
+GET | /users/me/export | експорт персональних даних | користувач
+DELETE | /users/me | видалення облікового запису | користувач
+Довідник культур
+GET | /crop-profiles | перелік профілів культур | користувач
+GET | /crop-profiles/{id} | перегляд профілю культури | користувач
+POST | /crop-profiles | створення профілю культури | адміністратор
+PUT | /crop-profiles/{id} | заміна профілю культури | адміністратор
+DELETE | /crop-profiles/{id} | видалення профілю культури | адміністратор
+Городи та учасники
+GET | /gardens | перелік городів користувача | користувач
+POST | /gardens | створення городу | користувач
+GET | /gardens/{id} | перегляд городу | глядач
+PATCH | /gardens/{id} | зміна параметрів городу | власник
+DELETE | /gardens/{id} | видалення городу з усіма даними | власник
+GET | /gardens/{id}/members | перелік учасників | глядач
+POST | /gardens/{id}/members | додавання учасника | власник
+PATCH | /gardens/{id}/members/{id} | зміна ролі учасника | власник
+DELETE | /gardens/{id}/members/{id} | вилучення учасника або вихід із городу | власник, сам учасник
+Грядки
+GET | /gardens/{id}/beds | перелік грядок | глядач
+POST | /gardens/{id}/beds | створення грядки | власник
+GET | /beds/{id} | перегляд грядки | глядач
+PATCH | /beds/{id} | зміна параметрів грядки | власник
+DELETE | /beds/{id} | видалення грядки | власник
+Пристрої, датчики та вимірювання
+GET | /gardens/{id}/devices | перелік пристроїв | глядач
+POST | /gardens/{id}/devices | реєстрація пристрою та видача ключа | власник
+GET | /devices/{id} | перегляд пристрою | глядач
+PATCH | /devices/{id} | зміна параметрів пристрою | власник
+DELETE | /devices/{id} | видалення пристрою | власник
+POST | /devices/{id}/rotate-key | заміна ключа пристрою | власник
+GET | /devices/{id}/sensors | перелік датчиків | глядач
+POST | /devices/{id}/sensors | додавання датчика | власник
+PATCH | /sensors/{id} | прив'язка до грядки та калібрування | власник
+DELETE | /sensors/{id} | видалення датчика | власник
+GET | /sensors/{id}/measurements | показники датчика за період | глядач
+Полив
+POST | /beds/{id}/watering-commands | запуск ручного поливу | доглядач
+GET | /beds/{id}/watering-commands | перелік команд поливу | глядач
+GET | /beds/{id}/watering-events | історія поливу | глядач
+Задачі догляду
+GET | /gardens/{id}/tasks | перелік задач із фільтром за станом | глядач
+POST | /gardens/{id}/tasks | створення задачі | доглядач
+PATCH | /tasks/{id} | зміна або підтвердження задачі | доглядач
+DELETE | /tasks/{id} | видалення задачі | власник
+Взаємодія з IoT-пристроями
+GET | /iot/config | отримання налаштувань | пристрій
+POST | /iot/measurements | передавання пакета вимірювань | пристрій
+GET | /iot/commands | отримання команд поливу | пристрій
+POST | /iot/commands/{id}/ack | підтвердження виконання команди | пристрій
+POST | /iot/watering-events | повідомлення про автономний полив | пристрій
+
+Результат обробки запиту визначає стандартний код стану HTTP:
+а) 200, 201, 204 – операцію виконано, ресурс створено або видалено;
+б) 400 – відсутня згода на обробку персональних даних;
+в) 401 – відсутні або недійсні токен доступу, токен оновлення чи ключ пристрою;
+г) 403 – роль користувача не дає права на операцію;
+д) 404 – ресурс не існує або недоступний користувачеві;
+е) 409 – порушено унікальність або операція суперечить поточному стану даних;
+ж) 422 – дані запиту не пройшли перевірку.
+Приклад запиту пристрою на передавання вимірювань і відповіді сервера наведено в лістингу 2.3.
+
+Лістинг 2.3 – Запит на передавання вимірювань і відповідь сервера
+  1 POST /api/v1/iot/measurements
+  2 X-Device-Key: <ключ пристрою>
+  3 Content-Type: application/json
+  4
+  5 {
+  6   "firmware_version": "0.1.0",
+  7   "readings": [
+  8     {"channel": 0, "measured_at": "2026-12-20T10:00:00Z",
+  9      "raw_value": 2400}
+ 10   ]
+ 11 }
+ 12
+ 13 HTTP/1.1 201 Created
+ 14 {"accepted": 1, "skipped": 0}
+
+
+2.9 Програмна реалізація розробленого API та функцій роботи з БД
+
+Програмну реалізацію виконано відповідно до рівнів, описаних у підрозділі 2.1. Маршрутизатор отримує перевірені дані запиту, автентифікованого клієнта та сервіс через механізм впровадження залежностей і викликає один метод сервісу. Прямих звернень до БД на рівні API немає. Приклад обробників запитів пристрою наведено в лістингу 2.4.
+
+Лістинг 2.4 – Обробники запитів IoT-пристрою
+  1 @router.post("/measurements", response_model=IotBatchResult, status_code=status.HTTP_201_CREATED)
+  2 def upload_measurements(
+  3     payload: IotMeasurementsBatch, device: CurrentDevice, service: IotServiceDep
+  4 ) -> IotBatchResult:
+  5     """Store a batch of readings; readings of unknown channels are skipped."""
+  6     return service.store_measurements(device, payload)
+  7
+  8
+  9 @router.post("/commands/{command_id}/ack", response_model=WateringCommandRead)
+ 10 def acknowledge_command(
+ 11     command_id: int, payload: IotCommandAck, device: CurrentDevice, service: IotServiceDep
+ 12 ) -> WateringCommand:
+ 13     """Close a command: on success a watering event is recorded."""
+ 14     return service.acknowledge_command(device, command_id, payload)
+
+Обробку цих запитів виконує клас IotService (додаток Б, підрозділ Б.2). Метод store_measurements відкидає показники невідомих каналів, нормалізує решту та зберігає їх одним пакетом. Метод acknowledge_command перевіряє, що команда належить пристрою та ще не завершена, змінює її стан і створює подію поливу в тій самій транзакції.
+Сеанс користувача підтримують два токени. Токен доступу діє 60 хвилин і не зберігається на сервері. Токен оновлення діє 30 діб, у БД зберігається лише його хеш. Під час кожного оновлення попередній токен відкликається, а клієнт отримує нову пару (див. лістинг 2.5). Повторне використання вже відкликаного токена є ознакою його викрадення, тому сервер завершує всі сеанси користувача.
+
+Лістинг 2.5 – Оновлення пари токенів
+  1 def refresh(self, refresh_token: str) -> TokenResponse:
+  2     """Exchange a refresh token for a new pair of tokens (rotation).
+  3
+  4     A token that was already used or revoked is a sign of theft: either the
+  5     attacker or the user is replaying it. In that case every session of the
+  6     user is ended, and both parties have to sign in with the password again.
+  7     """
+  8     stored = self.refresh_tokens.find_by_hash(hash_secret_token(refresh_token))
+  9     if stored is None:
+ 10         raise UnauthorizedError("invalid_refresh_token")
+ 11     now = utc_now()
+ 12     if stored.revoked_at is not None:
+ 13         self.refresh_tokens.revoke_all_for_user(stored.user_id, now)
+ 14         self.commit()
+ 15         raise UnauthorizedError("invalid_refresh_token")
+ 16     if stored.expires_at <= now or not stored.user.is_active:
+ 17         raise UnauthorizedError("invalid_refresh_token")
+ 18     stored.revoked_at = now
+ 19     tokens = self._issue_tokens(stored.user)
+ 20     self.commit()
+ 21     return tokens
+
+Обробку помилок зосереджено в одному місці. Сервіси та репозиторії створюють винятки, успадковані від класу AppError, а спільний обробник перетворює їх на відповідь із кодом стану та локалізованим повідомленням. Порушення обмежень БД розпізнаються під час надсилання змін: порушення унікальності визначається за кодом SQLSTATE 23505 і повертається клієнтові з кодом 409.
+Захист персональних даних реалізовано такими функціями API: фіксація згоди під час реєстрації, експорт даних користувача та видалення облікового запису. Якщо користувач є єдиним власником городу з іншими учасниками, перед видаленням потрібно передати права власника. Городи без інших учасників видаляються разом з обліковим записом.
+
+2.10 Перевірка роботи серверної частини
+
+Роботу серверної частини перевірено двома способами. Автоматизовані тести на основі бібліотеки pytest виконуються на окремій базі даних в оперативній пам'яті та перевіряють API разом із сервісами й репозиторіями. Розроблено 26 тестів, усі вони завершуються успішно. Тести охоплюють:
+а) реєстрацію зі згодою, вхід, оновлення, відкликання та завершення строку дії токенів;
+б) ізоляцію даних різних користувачів і права ролей у межах городу;
+в) перевірку вхідних даних та локалізацію повідомлень про помилки;
+г) автентифікацію пристрою, заміну ключа та нормалізацію вимірювань;
+д) повний цикл виконання команди поливу;
+е) експорт персональних даних і видалення облікового запису.
+Крім того, повний сценарій роботи виконано через HTTP-запити до сервера з СУБД PostgreSQL 16; результати перевірки наведено в таблиці 2.2.
+
+Таблиця 2.2 – Результати перевірки серверної частини з PostgreSQL
+Дія | Отриманий результат | Код стану
+Реєстрація користувача | обліковий запис створено, пароль збережено як хеш | 201
+Повторна реєстрація з тією самою поштою | повідомлення про наявний обліковий запис | 409
+Вхід із правильним і неправильним паролем | видано пару токенів; у доступі відмовлено | 200; 401
+Створення городу, грядки, пристрою та датчика | записи збережено, ключ пристрою показано один раз | 201
+Передавання пакета з трьох вимірювань | збережено три показники, показник 2400 перетворено на 33,33 % | 201
+Передавання вимірювань з недійсним ключем | у доступі відмовлено | 401
+Команда ручного поливу об'ємом 3 л | команду створено та передано пристрою | 201; 200
+Команда ручного поливу об'ємом 500 л | перевищено допустимий об'єм, команду відхилено | 422
+Підтвердження виконання команди | команду завершено, подію поливу збережено | 200
+Створення та підтвердження задачі догляду | стан задачі змінено на «виконано» | 201; 200
+Оновлення токенів і повторне використання старого | видано нову пару; усі сеанси завершено | 200; 401
+Видалення городу та облікового запису | пов'язані записи видалено каскадно | 204
+
+Вміст таблиць після виконання сценарію перевірено запитами до СУБД: дані збережено в усіх таблицях, а паролі, ключі пристроїв і токени оновлення наявні лише у вигляді хешів. Посилання на відеозапис перевірки та програмний код наведено в додатку В.
+
+2.11 Висновки
+
+У ході виконання лабораторної роботи розроблено базу даних для серверної частини програмної системи «BedWise» та прикладний програмний інтерфейс. Визначено багаторівневу будову серверної частини, створено UML-діаграму прецедентів, ER-діаграму та діаграму структури БД. Реляційну базу даних із дванадцяти таблиць приведено до третьої нормальної форми; її цілісність забезпечують зовнішні ключі, обмеження унікальності та перевірки значень.
+Функції роботи з БД реалізовано за допомогою ORM SQLAlchemy у вигляді репозиторіїв, а межі транзакцій визначають сервіси, тому кожна операція є неподільною. Розроблено REST API, що містить 50 операцій для користувачів, адміністраторів та IoT-пристроїв, і створено його специфікацію у форматі OpenAPI. Захист даних забезпечують автентифікація за токенами та ключами пристроїв, розмежування доступу за ролями та хешування секретних значень.
+Автоматизовані тести та перевірка з СУБД PostgreSQL підтвердили правильність взаємодії серверної частини з базою даних і клієнтами. Розроблена структура є основою для реалізації бізнес-логіки та функцій адміністрування в наступній лабораторній роботі.
+
+
+ДОДАТОК А
+Створення таблиць бази даних
+
+  1 CREATE TABLE users (
+  2     id SERIAL NOT NULL,
+  3     email VARCHAR(254) NOT NULL,
+  4     password_hash VARCHAR(100) NOT NULL,
+  5     full_name VARCHAR(100) NOT NULL,
+  6     role VARCHAR(20) NOT NULL,
+  7     locale VARCHAR(5) NOT NULL,
+  8     unit_system VARCHAR(20) NOT NULL,
+  9     timezone VARCHAR(64) NOT NULL,
+ 10     is_active BOOLEAN NOT NULL,
+ 11     consent_given_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ 12     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ 13     PRIMARY KEY (id),
+ 14     CONSTRAINT userrole CHECK (role IN ('admin', 'user')),
+ 15     CONSTRAINT unitsystem CHECK (unit_system IN ('metric', 'imperial'))
+ 16 );
+ 17
+ 18 CREATE UNIQUE INDEX ix_users_email ON users (email);
+ 19
+ 20 CREATE TABLE gardens (
+ 21     id SERIAL NOT NULL,
+ 22     name VARCHAR(100) NOT NULL,
+ 23     city VARCHAR(100),
+ 24     timezone VARCHAR(64) NOT NULL,
+ 25     water_source VARCHAR(20) NOT NULL,
+ 26     tank_capacity_l FLOAT NOT NULL,
+ 27     daily_limit_l FLOAT NOT NULL,
+ 28     reserve_l FLOAT NOT NULL,
+ 29     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ 30     PRIMARY KEY (id),
+ 31     CONSTRAINT ck_gardens_tank_capacity CHECK (tank_capacity_l >= 0),
+ 32     CONSTRAINT ck_gardens_daily_limit CHECK (daily_limit_l >= 0),
+ 33     CONSTRAINT ck_gardens_reserve CHECK (reserve_l >= 0),
+ 34     CONSTRAINT watersource CHECK (water_source IN ('tank', 'tap'))
+ 35 );
+ 36
+ 37 CREATE TABLE crop_profiles (
+ 38     id SERIAL NOT NULL,
+ 39     code VARCHAR(40) NOT NULL,
+ 40     name_uk VARCHAR(100) NOT NULL,
+ 41     name_en VARCHAR(100) NOT NULL,
+ 42     moisture_min FLOAT NOT NULL,
+ 43     moisture_max FLOAT NOT NULL,
+ 44     root_depth_m FLOAT NOT NULL,
+ 45     priority INTEGER NOT NULL,
+ 46     PRIMARY KEY (id),
+ 47     CONSTRAINT ck_crop_moisture_bounds CHECK (moisture_min >= 0 AND moisture_max <= 100),
+ 48     CONSTRAINT ck_crop_moisture_order CHECK (moisture_min < moisture_max),
+ 49     CONSTRAINT ck_crop_root_depth CHECK (root_depth_m > 0),
+ 50     CONSTRAINT ck_crop_priority CHECK (priority BETWEEN 1 AND 3),
+ 51     UNIQUE (code)
+ 52 );
+ 53
+ 54 CREATE TABLE refresh_tokens (
+ 55     id SERIAL NOT NULL,
+ 56     user_id INTEGER NOT NULL,
+ 57     token_hash VARCHAR(64) NOT NULL,
+ 58     expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ 59     revoked_at TIMESTAMP WITH TIME ZONE,
+ 60     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ 61     PRIMARY KEY (id),
+ 62     FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE,
+ 63     UNIQUE (token_hash)
+ 64 );
+ 65
+ 66 CREATE INDEX ix_refresh_tokens_user_id ON refresh_tokens (user_id);
+ 67
+ 68 CREATE TABLE garden_members (
+ 69     garden_id INTEGER NOT NULL,
+ 70     user_id INTEGER NOT NULL,
+ 71     role VARCHAR(20) NOT NULL,
+ 72     joined_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ 73     PRIMARY KEY (garden_id, user_id),
+ 74     FOREIGN KEY(garden_id) REFERENCES gardens (id) ON DELETE CASCADE,
+ 75     FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE,
+ 76     CONSTRAINT memberrole CHECK (role IN ('viewer', 'caretaker', 'owner'))
+ 77 );
+ 78
+ 79 CREATE TABLE beds (
+ 80     id SERIAL NOT NULL,
+ 81     garden_id INTEGER NOT NULL,
+ 82     crop_profile_id INTEGER,
+ 83     name VARCHAR(100) NOT NULL,
+ 84     area_m2 FLOAT NOT NULL,
+ 85     soil_type VARCHAR(20) NOT NULL,
+ 86     moisture_min FLOAT,
+ 87     moisture_max FLOAT,
+ 88     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ 89     PRIMARY KEY (id),
+ 90     CONSTRAINT uq_beds_garden_name UNIQUE (garden_id, name),
+ 91     CONSTRAINT ck_beds_area CHECK (area_m2 > 0),
+ 92     FOREIGN KEY(garden_id) REFERENCES gardens (id) ON DELETE CASCADE,
+ 93     FOREIGN KEY(crop_profile_id) REFERENCES crop_profiles (id) ON DELETE SET NULL,
+ 94     CONSTRAINT soiltype CHECK (soil_type IN ('sand', 'loam', 'clay'))
+ 95 );
+ 96
+ 97 CREATE INDEX ix_beds_garden_id ON beds (garden_id);
+ 98
+ 99 CREATE TABLE devices (
+100     id SERIAL NOT NULL,
+101     garden_id INTEGER NOT NULL,
+102     serial VARCHAR(40) NOT NULL,
+103     name VARCHAR(100) NOT NULL,
+104     api_key_hash VARCHAR(64) NOT NULL,
+105     firmware_version VARCHAR(20),
+106     pump_flow_lpm FLOAT NOT NULL,
+107     measure_interval_s INTEGER NOT NULL,
+108     status VARCHAR(20) NOT NULL,
+109     last_seen_at TIMESTAMP WITH TIME ZONE,
+110     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+111     PRIMARY KEY (id),
+112     CONSTRAINT ck_devices_pump_flow CHECK (pump_flow_lpm > 0),
+113     CONSTRAINT ck_devices_interval CHECK (measure_interval_s >= 60),
+114     FOREIGN KEY(garden_id) REFERENCES gardens (id) ON DELETE CASCADE,
+115     UNIQUE (serial),
+116     CONSTRAINT devicestatus CHECK (status IN ('active', 'blocked'))
+117 );
+118
+119 CREATE UNIQUE INDEX ix_devices_api_key_hash ON devices (api_key_hash);
+120
+121 CREATE INDEX ix_devices_garden_id ON devices (garden_id);
+122
+123 CREATE TABLE sensors (
+124     id SERIAL NOT NULL,
+125     device_id INTEGER NOT NULL,
+126     bed_id INTEGER,
+127     type VARCHAR(20) NOT NULL,
+128     channel INTEGER NOT NULL,
+129     calib_dry FLOAT,
+130     calib_wet FLOAT,
+131     PRIMARY KEY (id),
+132     CONSTRAINT uq_sensors_device_channel UNIQUE (device_id, channel),
+133     FOREIGN KEY(device_id) REFERENCES devices (id) ON DELETE CASCADE,
+134     FOREIGN KEY(bed_id) REFERENCES beds (id) ON DELETE SET NULL,
+135     CONSTRAINT sensortype CHECK (type IN ('soil_moisture', 'light', 'water_level'))
+136 );
+137
+138 CREATE INDEX ix_sensors_device_id ON sensors (device_id);
+139
+140 CREATE TABLE watering_commands (
+141     id SERIAL NOT NULL,
+142     bed_id INTEGER NOT NULL,
+143     device_id INTEGER NOT NULL,
+144     created_by_id INTEGER,
+145     volume_l FLOAT NOT NULL,
+146     trigger VARCHAR(20) NOT NULL,
+147     status VARCHAR(20) NOT NULL,
+148     reject_reason VARCHAR(200),
+149     sent_at TIMESTAMP WITH TIME ZONE,
+150     completed_at TIMESTAMP WITH TIME ZONE,
+151     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+152     PRIMARY KEY (id),
+153     CONSTRAINT ck_commands_volume CHECK (volume_l > 0),
+154     FOREIGN KEY(bed_id) REFERENCES beds (id) ON DELETE CASCADE,
+155     FOREIGN KEY(device_id) REFERENCES devices (id) ON DELETE CASCADE,
+156     FOREIGN KEY(created_by_id) REFERENCES users (id) ON DELETE SET NULL,
+157     CONSTRAINT wateringtrigger CHECK (trigger IN ('auto', 'manual', 'local')),
+158     CONSTRAINT commandstatus CHECK (status IN ('pending', 'sent', 'done', 'rejected'))
+159 );
+160
+161 CREATE INDEX ix_watering_commands_device_id ON watering_commands (device_id);
+162
+163 CREATE INDEX ix_watering_commands_bed_id ON watering_commands (bed_id);
+164
+165 CREATE TABLE care_tasks (
+166     id SERIAL NOT NULL,
+167     garden_id INTEGER NOT NULL,
+168     bed_id INTEGER,
+169     assignee_id INTEGER,
+170     created_by_id INTEGER,
+171     type VARCHAR(20) NOT NULL,
+172     title VARCHAR(150) NOT NULL,
+173     description TEXT,
+174     due_at TIMESTAMP WITH TIME ZONE NOT NULL,
+175     status VARCHAR(20) NOT NULL,
+176     completed_at TIMESTAMP WITH TIME ZONE,
+177     comment TEXT,
+178     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+179     PRIMARY KEY (id),
+180     FOREIGN KEY(garden_id) REFERENCES gardens (id) ON DELETE CASCADE,
+181     FOREIGN KEY(bed_id) REFERENCES beds (id) ON DELETE SET NULL,
+182     FOREIGN KEY(assignee_id) REFERENCES users (id) ON DELETE SET NULL,
+183     FOREIGN KEY(created_by_id) REFERENCES users (id) ON DELETE SET NULL,
+184     CONSTRAINT tasktype CHECK (type IN ('inspect_bed', 'refill_tank', 'check_sensor', 'other')),
+185     CONSTRAINT taskstatus CHECK (status IN ('open', 'done', 'cancelled'))
+186 );
+187
+188 CREATE INDEX ix_care_tasks_garden_status_due ON care_tasks (garden_id, status, due_at);
+189
+190 CREATE TABLE measurements (
+191     id BIGSERIAL NOT NULL,
+192     sensor_id INTEGER NOT NULL,
+193     measured_at TIMESTAMP WITH TIME ZONE NOT NULL,
+194     raw_value FLOAT NOT NULL,
+195     value FLOAT NOT NULL,
+196     PRIMARY KEY (id),
+197     FOREIGN KEY(sensor_id) REFERENCES sensors (id) ON DELETE CASCADE
+198 );
+199
+200 CREATE INDEX ix_measurements_sensor_time ON measurements (sensor_id, measured_at);
+201
+202 CREATE TABLE watering_events (
+203     id SERIAL NOT NULL,
+204     bed_id INTEGER NOT NULL,
+205     device_id INTEGER NOT NULL,
+206     command_id INTEGER,
+207     started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+208     duration_s INTEGER NOT NULL,
+209     volume_l FLOAT NOT NULL,
+210     trigger VARCHAR(20) NOT NULL,
+211     PRIMARY KEY (id),
+212     CONSTRAINT ck_events_volume CHECK (volume_l >= 0),
+213     CONSTRAINT ck_events_duration CHECK (duration_s >= 0),
+214     FOREIGN KEY(bed_id) REFERENCES beds (id) ON DELETE CASCADE,
+215     FOREIGN KEY(device_id) REFERENCES devices (id) ON DELETE CASCADE,
+216     FOREIGN KEY(command_id) REFERENCES watering_commands (id) ON DELETE SET NULL,
+217     CONSTRAINT wateringtrigger CHECK (trigger IN ('auto', 'manual', 'local'))
+218 );
+219
+220 CREATE INDEX ix_watering_events_bed_time ON watering_events (bed_id, started_at);
+
+
+ДОДАТОК Б
+Програмний код взаємодії з БД та клієнтами
+
+
+Б.1 Узагальнений репозиторій (app/repositories/base.py)
+
+  1 class Repository[ModelT: Base]:
+  2     """CRUD operations for the model given by the subclass.
+  3
+  4     Write methods only flush changes to the database: constraint violations
+  5     surface immediately, while the transaction stays open. The service that
+  6     runs a business operation commits it once, so the operation is atomic.
+  7     """
+  8
+  9     model: type[ModelT]
+ 10     entity_name: str
+ 11
+ 12     def __init__(self, session: Session) -> None:
+ 13         self.session = session
+ 14
+ 15     # ------------------------------------------------------------ read
+ 16     def get(self, entity_id: Any) -> ModelT:
+ 17         """Return the entity by primary key or raise NotFoundError."""
+ 18         entity = self.session.get(self.model, entity_id)
+ 19         if entity is None:
+ 20             raise NotFoundError(self.entity_name)
+ 21         return entity
+ 22
+ 23     def find(self, entity_id: Any) -> ModelT | None:
+ 24         """Return the entity by primary key or None."""
+ 25         return self.session.get(self.model, entity_id)
+ 26
+ 27     def find_one(self, **filters: Any) -> ModelT | None:
+ 28         """Return the first entity whose columns equal the given values."""
+ 29         statement = select(self.model).filter_by(**filters).limit(1)
+ 30         return self.session.scalars(statement).first()
+ 31
+ 32     def list(
+ 33         self,
+ 34         statement: Select[tuple[ModelT]] | None = None,
+ 35         *,
+ 36         order_by: Sequence[ColumnElement[Any]] = (),
+ 37         limit: int = 50,
+ 38         offset: int = 0,
+ 39         **filters: Any,
+ 40     ) -> Sequence[ModelT]:
+ 41         """Return a page of entities filtered by equality; ordered by id unless order_by is given."""
+ 42         query = statement if statement is not None else select(self.model)
+ 43         if filters:
+ 44             query = query.filter_by(**filters)
+ 45         ordering = order_by or tuple(self.model.__mapper__.primary_key)
+ 46         return self.session.scalars(query.order_by(*ordering).limit(limit).offset(offset)).all()
+ 47
+ 48     # ------------------------------------------------------------ write
+ 49     def create(self, data: Mapping[str, Any]) -> ModelT:
+ 50         """Insert a new entity built from the data mapping."""
+ 51         return self.add(self.model(**data))
+ 52
+ 53     def add(self, entity: ModelT) -> ModelT:
+ 54         """Insert an already constructed entity; its id is available after the call."""
+ 55         self.session.add(entity)
+ 56         self.flush()
+ 57         return entity
+ 58
+ 59     def update(self, entity: ModelT, data: Mapping[str, Any]) -> ModelT:
+ 60         """Apply changed fields to the entity; keys with None are ignored."""
+ 61         for field, value in data.items():
+ 62             if value is not None:
+ 63                 setattr(entity, field, value)
+ 64         self.flush()
+ 65         return entity
+ 66
+ 67     def delete(self, entity: ModelT) -> None:
+ 68         """Delete the entity (dependent rows are removed by cascades)."""
+ 69         self.session.delete(entity)
+ 70         self.flush()
+ 71
+ 72     def flush(self) -> None:
+ 73         """Send pending changes and convert integrity violations into 409 errors."""
+ 74         try:
+ 75             self.session.flush()
+ 76         except IntegrityError as error:
+ 77             self.session.rollback()
+ 78             raise integrity_error_to_app_error(error, self.entity_name) from error
+ 79
+ 80
+ 81 def integrity_error_to_app_error(error: IntegrityError, entity_name: str) -> AppError:
+ 82     """Map a database constraint violation to a localized application error."""
+ 83     if _is_unique_violation(error):
+ 84         return AlreadyExistsError(entity_name)
+ 85     return ConflictError("integrity_violation")
+ 86
+ 87
+ 88 def _is_unique_violation(error: IntegrityError) -> bool:
+ 89     """Detect a UNIQUE violation in PostgreSQL (SQLSTATE 23505) or SQLite."""
+ 90     if getattr(error.orig, "sqlstate", None) == UNIQUE_VIOLATION_SQLSTATE:
+ 91         return True
+ 92     return "UNIQUE constraint failed" in str(error.orig)
+
+
+Б.2 Обробка запитів IoT-пристрою (app/services/iot.py)
+
+  1 def store_measurements(self, device: Device, payload: IotMeasurementsBatch) -> IotBatchResult:
+  2     """Normalize and store a batch of readings; readings of unknown channels are skipped."""
+  3     if len(payload.readings) > get_settings().max_measurements_batch:
+  4         raise InvalidValueError("readings")
+  5     sensors_by_channel: Mapping[int, Sensor] = {sensor.channel: sensor for sensor in device.sensors}
+  6     measurements = [
+  7         Measurement(
+  8             sensor_id=sensors_by_channel[reading.channel].id,
+  9             measured_at=reading.measured_at,
+ 10             raw_value=reading.raw_value,
+ 11             value=normalize_reading(sensors_by_channel[reading.channel], reading.raw_value),
+ 12         )
+ 13         for reading in payload.readings
+ 14         if reading.channel in sensors_by_channel
+ 15     ]
+ 16     self.measurements.add_many(measurements)
+ 17     if payload.firmware_version:
+ 18         device.firmware_version = payload.firmware_version
+ 19     self.commit()
+ 20     return IotBatchResult(accepted=len(measurements), skipped=len(payload.readings) - len(measurements))
+ 21
+ 22
+ 23 def deliver_commands(self, device: Device) -> Sequence[WateringCommand]:
+ 24     """Return pending commands and mark them as sent to the device."""
+ 25     commands = self.commands.list_pending_for_device(device.id)
+ 26     sent_at = utc_now()
+ 27     for command in commands:
+ 28         command.status = CommandStatus.SENT
+ 29         command.sent_at = sent_at
+ 30     self.commit()
+ 31     return commands
+ 32
+ 33
+ 34 def acknowledge_command(self, device: Device, command_id: int, payload: IotCommandAck) -> WateringCommand:
+ 35     """Close a command; on success a watering event is recorded in the same transaction."""
+ 36     command = self.commands.find(command_id)
+ 37     if command is None or command.device_id != device.id:
+ 38         raise NotFoundError("watering_command")
+ 39     if command.status not in OPEN_COMMAND_STATUSES:
+ 40         raise ConflictError("command_completed")
+ 41     command.completed_at = utc_now()
+ 42     if payload.success:
+ 43         command.status = CommandStatus.DONE
+ 44         self.events.add(
+ 45             WateringEvent(
+ 46                 bed_id=command.bed_id,
+ 47                 device_id=device.id,
+ 48                 command_id=command.id,
+ 49                 started_at=payload.started_at or command.completed_at,
+ 50                 duration_s=payload.duration_s,
+ 51                 volume_l=payload.volume_l,
+ 52                 trigger=command.trigger,
+ 53             )
+ 54         )
+ 55     else:
+ 56         command.status = CommandStatus.REJECTED
+ 57         command.reject_reason = payload.reject_reason
+ 58     self.commit()
+ 59     return command
+
+
+ДОДАТОК В
+Посилання
+
+
+В.1 Посилання на відео YouTube
+
+https://youtu.be/oWdfUhTvh7Y
+
+В.2 Посилання на GitHub репозиторій
+
+https://github.com/NureZozuliaDanylo/ark-pzpi-24-1-zozulia-danylo/tree/main/Lab2
