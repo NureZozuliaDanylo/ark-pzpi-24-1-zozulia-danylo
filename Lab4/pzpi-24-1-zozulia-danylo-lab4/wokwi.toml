@@ -1,0 +1,9 @@
+[wokwi]
+version = 1
+firmware = ".pio/build/wokwi/firmware.bin"
+elf = ".pio/build/wokwi/firmware.elf"
+
+# The setup page of the device: http://localhost:8180
+[[net.forward]]
+from = "localhost:8180"
+to = "target:80"
