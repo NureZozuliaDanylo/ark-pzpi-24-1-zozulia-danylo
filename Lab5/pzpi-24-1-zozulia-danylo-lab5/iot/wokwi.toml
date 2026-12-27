@@ -1,0 +1,11 @@
+[wokwi]
+version = 1
+firmware = ".pio/build/wokwi/flash_image.bin"
+elf = ".pio/build/wokwi/firmware.elf"
+# Serial port of the device for a terminal: pio device monitor -p rfc2217://localhost:4000
+rfc2217ServerPort = 4000
+
+# The setup page of the device: http://localhost:8180
+[[net.forward]]
+from = "localhost:8180"
+to = "target:80"
