@@ -1,0 +1,586 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра Програмної інженерії
+
+Звіт
+з лабораторної роботи №4
+з дисципліни: «Аналіз та рефакторинг коду»
+з теми: «Розробка IoT клієнта (бізнес-логіки та функцій налаштування)»
+
+Виконав:                                Перевірив:
+ст. гр. ПЗПІ-24-1                       доцент кафедри ПІ
+Зозуля Данило                           Лещинський В. О.
+
+Харків – 2026
+
+
+4 РОЗРОБКА IOT КЛІЄНТА (БІЗНЕС-ЛОГІКИ ТА ФУНКЦІЙ НАЛАШТУВАННЯ)
+
+
+4.1 Розробка будови програмного забезпечення IoT-клієнта
+
+IoT-клієнт системи «BedWise» – це контролер на базі мікроконтролера ESP32, який установлюють біля грядок. Він вимірює вологість ґрунту в чотирьох зонах, рівень води в баку та освітленість, передає показники на сервер, виконує команди поливу, а за відсутності зв'язку поливає самостійно. Програмне забезпечення розроблено мовою C++ із використанням Arduino Core у середовищі PlatformIO.
+Під час проєктування прийнято такі інженерні рішення:
+а) логіку зібрано в бібліотеці bedwise_core, яка звертається до обладнання лише через інтерфейси Clock, Board, HttpTransport, FileStore та Console; тому той самий код працює в мікроконтролері, в автоматизованих тестах і в симуляторі на комп'ютері;
+б) головний цикл не містить очікувань: полив, вимірювання та обмін даними є автоматами станів, які на кожному кроці перевіряють, чи настав час наступної дії;
+в) безпека не залежить від головного циклу: тривалість кожного імпульсу насоса обмежує окремий таймер, а кнопка аварійної зупинки вимикає насос в обробнику переривання;
+г) дані, які не можна втратити, записуються у флешпам'ять: черги вимірювань і звітів, налаштування, витрата води за добу, перебіг поточного поливу;
+д) пристрій сам перевіряє кожну команду сервера, оскільки знає поточний стан ґрунту та бака точніше.
+Будову програмного забезпечення показано на рисунку 4.1.
+
+Рисунок 4.1 – Діаграма компонентів IoT-клієнта
+
+Датчики під'єднано до входів першого аналого-цифрового перетворювача (АЦП), бо другий не працює одночасно з Wi-Fi. Насосом і чотирма клапанами керують реле, стан пристрою показує триколірний світлодіод.
+Зв'язок із сервером відбувається за протоколом HTTPS у форматі JSON. Пристрій перевіряє сертифікат сервера за кореневим сертифікатом, що зберігається в програмі, і додає до кожного запиту власний ключ. Час він отримує за протоколом NTP, а моменти вимірювань передає за всесвітнім координованим часом.
+
+4.2 UML-діаграма прецедентів IoT-клієнта
+
+З IoT-клієнтом взаємодіють три актори: користувач пристрою, який налаштовує його та може зупинити полив, сервер і таймер, що запускає періодичні дії. Діаграму прецедентів наведено на рисунку 4.2.
+
+Рисунок 4.2 – Діаграма прецедентів IoT-клієнта
+
+Полив за командою сервера та автономний полив мають спільний прецедент подавання води імпульсами, який завжди містить перевірку правил безпеки. Якщо сервер недоступний, обмін даними розширюється збереженням даних у черзі.
+
+4.3 Розробка бізнес-логіки та функцій налаштування
+
+
+4.3.1 Оброблення сигналів датчиків
+
+Робота насоса та радіомодуля створює завади на аналогових входах. Тому значення кожного каналу x визначають як медіану серії з дев'яти відліків АЦП:
+
+x = med(a1, a2, …, a9),    (4.1)
+
+де a1, …, a9 – послідовні відліки АЦП.
+Вологість ґрунту θ у відсотках обчислюють за двома точками калібрування:
+
+θ = (xс − x) / (xс − xв) · 100,    (4.2)
+
+де xс – показник датчика в сухому повітрі, xв – показник датчика у воді.
+Результат обмежують діапазоном від 0 до 100 %. Якщо показник виходить за межі калібрування більш ніж на чверть діапазону, датчик вважають несправним або від'єднаним: його дані не передаються і не використовуються для поливу. Для рішень в автономному режимі вологість додатково згладжують:
+
+Si = α · θi + (1 − α) · Si−1,    (4.3)
+
+де Si – згладжене значення, α – коефіцієнт згладжування, типове значення якого дорівнює 0,4.
+Освітленість E у люксах визначають за опором фоторезистора в подільнику напруги:
+
+E = 10 · (R10 / R)^(1/γ),    R = R0 · x / (4095 − x),    (4.4)
+
+де R10 – опір фоторезистора за освітленості 10 лк (50 кОм), R – його поточний опір, R0 – опір постійного резистора (10 кОм), γ – стала фоторезистора (0,7).
+Об'єм води в баку обчислюють лінійно за показниками порожнього та повного бака і його місткістю. Вимірювання всіх каналів наведено в лістингу 4.1.
+
+Лістинг 4.1 – Вимірювання та фільтрування показників
+  1 void SensorUnit::measureAll() {
+  2   for (int channel = 0; channel < kChannelCount; ++channel) {
+  3     if (!isUsed(channel)) {
+  4       faults_[channel] = false;
+  5       if (channel < kMaxZones) filters_[channel].reset();
+  6       continue;
+  7     }
+  8     raw_[channel] = readRaw(channel);
+  9     faults_[channel] = !isRawValid(channel, raw_[channel]);
+ 10     if (channel >= kMaxZones) continue;
+ 11     const SoilCalibration scale = calibration(channel);
+ 12     if (faults_[channel] || !scale.isValid()) {
+ 13       filters_[channel].reset();
+ 14     } else {
+ 15       filters_[channel].update(moisturePercent(raw_[channel], scale), settings_.ema_alpha);
+ 16     }
+ 17   }
+ 18   tank_l_ = readTank();
+ 19 }
+ 20
+ 21 float SensorUnit::readRaw(int channel) const {
+ 22   std::vector<float> samples(kSamples);
+ 23   std::generate(samples.begin(), samples.end(), [this, channel] { return board_.readAnalog(channel); });
+ 24   return median(std::move(samples));
+ 25 }
+
+
+4.3.2 Імпульсний полив
+
+Сервер задає об'єм води V, кількість імпульсів n та паузу між ними. Пристрій перераховує об'єм у тривалість імпульсу t за витратою насоса q у літрах за хвилину:
+
+t = (60 · V) / (q · n).    (4.5)
+
+Кількість імпульсів збільшують, якщо інакше насос працював би без перерви довше за дозволений час. Фактично подану воду визначають за часом роботи насоса, тому перерваний полив також обліковується правильно. Автомат станів поливу наведено в лістингу 4.2.
+
+Лістинг 4.2 – Автомат станів імпульсного поливу
+  1 bool PumpSequence::update(uint32_t now_ms) {
+  2   const uint32_t elapsed = now_ms - phase_start_ms_;
+  3   if (phase_ == Phase::Pulse && elapsed >= plan_.pulse_ms) {
+  4     delivered_ms_ += plan_.pulse_ms;
+  5     phase_ = pulse_number_ >= plan_.count ? Phase::Idle : Phase::Pause;
+  6   } else if (phase_ == Phase::Pause && elapsed >= plan_.pause_ms) {
+  7     phase_ = Phase::Pulse;
+  8     ++pulse_number_;
+  9   } else {
+ 10     return false;
+ 11   }
+ 12   phase_start_ms_ = now_ms;
+ 13   return true;
+ 14 }
+ 15
+ 16 uint32_t PumpSequence::deliveredMs(uint32_t now_ms) const {
+ 17   if (phase_ != Phase::Pulse) return delivered_ms_;
+ 18   return delivered_ms_ + std::min(now_ms - phase_start_ms_, plan_.pulse_ms);
+ 19 }
+
+Перед початком кожного поливу пристрій перевіряє правила безпеки:
+а) аварійну зупинку не ввімкнено;
+б) об'єм не перевищує дозволеного для одного поливу;
+в) вологість ґрунту нижча за верхню межу для культури;
+г) датчик рівня справний, і після поливу в баку залишиться резерв;
+д) добовий ліміт води не буде перевищено.
+Якщо правило порушено, полив не виконується, а сервер отримує причину відмови. Під час роботи насоса рівень води перевіряється щосекунди, і полив припиняється, коли залишається лише резерв.
+
+4.3.3 Автономний режим
+
+Якщо сервер не відповідає протягом 30 хвилин, пристрій переходить в автономний режим і приймає рішення за останніми отриманими межами вологості. Полив потрібен зоні, у якій згладжена вологість не перевищує нижньої межі.
+Площа грядки та глибина коренів відомі лише серверу, тому пристрій сам визначає відгук ґрунту k – об'єм води, який підвищує вологість на один відсоток. Через пів години після кожного поливу він порівнює вологість до та після нього:
+
+ki = β · V / (θп − θд) + (1 − β) · ki−1,    (4.6)
+
+де V – поданий об'єм, θд і θп – вологість до та після поливу, β – вага нового спостереження (0,5).
+Відгук уточнюється і після команд сервера, тож до втрати зв'язку він зазвичай уже відомий. Дозу D для зони визначають так:
+
+D = k · (θmax − S),    (4.7)
+
+де θmax – верхня межа вологості для культури, S – згладжена вологість.
+Поки відгук невідомий, використовується невелика пробна доза. Якщо води не вистачає для всіх сухих зон, її розподіляють пропорційно дефіциту вологості:
+
+Vj = min(Dj; W · dj / ∑di),    (4.8)
+
+де Vj – об'єм для зони j, Dj – її доза, dj – дефіцит вологості, W – доступний об'єм води: менше з двох значень – запасу в баку понад резерв і залишку добового ліміту.
+Якщо після двох поливів поспіль вологість не зросла, ймовірний витік або засмічення трубки, і автономний полив зони призупиняється. Користувач може також обмежити години автономного поливу. Розрахунок дози та навчання наведено в лістингу 4.3.
+
+Лістинг 4.3 – Розподіл води та визначення відгуку ґрунту
+  1 float shareOfWater(float need_l, float total_need_l, float deficit, float total_deficit, float available_l) {
+  2   if (total_need_l <= available_l) return need_l;
+  3   if (total_deficit <= 0) return 0;
+  4   return std::min(need_l, std::max(available_l, 0.0F) * deficit / total_deficit);
+  5 }
+  6
+  7 bool SoilResponse::learn(float volume_l, float moisture_gain) {
+  8   if (moisture_gain < kMinGainPercent) return false;
+  9   const float observed = volume_l / moisture_gain;
+ 10   liters_per_percent_ =
+ 11       isKnown() ? kLearningRate * observed + (1 - kLearningRate) * liters_per_percent_ : observed;
+ 12   return true;
+ 13 }
+ 14
+ 15 float SoilResponse::dose(float deficit, float trial_dose_l) const {
+ 16   if (deficit <= 0) return 0;
+ 17   return isKnown() ? liters_per_percent_ * deficit : trial_dose_l;
+ 18 }
+
+
+4.3.4 Зберігання даних без зв'язку
+
+Вимірювання записуються в чергу у флешпам'яті та вилучаються з неї лише після підтвердження сервера. За семиденного запасу, шести каналів і вимірювання кожні 15 хвилин потрібно зберігати 4032 записи. Черга складається із 17 файлів по 256 записів; запис разом із контрольною сумою CRC-32 займає 16 байтів, тож файл дорівнює одному блоку флешпам'яті. Коли місце закінчується, вилучається найстаріший файл. Записи, пошкоджені через зникнення живлення, виявляються за контрольною сумою та пропускаються.
+Звіти про полив зберігаються в окремій черзі. На початку кожного імпульсу записується очікуваний об'єм, тому після раптового перезапуску сервер дізнається про витрачену воду.
+
+4.3.5 Функції налаштування
+
+Параметри зберігаються у флешпам'яті пристрою. Змінити їх можна двома способами:
+а) через вебсторінку: утримання кнопки «Налаштування» протягом трьох секунд вмикає точку доступу, захищену випадковим паролем; якщо пристрій уже під'єднано до мережі, сторінка доступна в ній;
+б) командами через послідовний порт.
+Обидва способи використовують той самий опис параметрів і ті самі перевірки. Основні групи параметрів наведено в таблиці 4.1.
+
+Таблиця 4.1 – Параметри IoT-клієнта
+Група | Параметри | Типове значення
+Зв'язок | мережа Wi-Fi і пароль, адреса сервера, ключ пристрою | не задано
+Регіон | мова повідомлень (українська або англійська), часовий пояс | uk, Київ
+Вимірювання | кількість зон, інтервал вимірювань, коефіцієнт згладжування | 4; із сервера; 0,4
+Обмін даними | інтервал обміну із сервером | 60 с
+Калібрування | точки датчиків вологості та рівня, місткість бака, витрата насоса | із сервера; бак 200 л
+Безпека | найбільший об'єм поливу, найдовша робота насоса без перерви | 50 л; 300 с
+Автономний режим | час без зв'язку, пробна доза, пауза між імпульсами, час вбирання води, дозволені години | 30 хв; 2 л; 300 с; 30 хв; цілодобово
+
+Для калібрування датчика вологості користувач тримає його в сухому повітрі, а потім у воді, і щоразу вводить відповідну команду, а пристрій зберігає виміряне значення. Щоб відкалібрувати насос, користувач вмикає його на заданий час і вводить об'єм набраної води, а пристрій обчислює витрату. Місцеве калібрування має перевагу над отриманим із сервера; перед передаванням показники перераховуються у шкалу сервера, тому відсотки вологості в обох частинах системи збігаються.
+Коротке натискання кнопки «Налаштування» знімає аварійну зупинку, а утримання протягом десяти секунд стирає параметри, паролі, ключ і накопичені дані. Вебсторінка не показує пароль і ключ. Перевірку та зміну параметра наведено в лістингу 4.4.
+
+Лістинг 4.4 – Перевірка та зміна параметра
+  1 SettingError changeSetting(Settings& settings, const std::string& key, const std::string& value) {
+  2   const SettingField* field = findField(key);
+  3   if (field == nullptr) return SettingError::UnknownKey;
+  4   Settings changed = settings;
+  5   const SettingError error = assign(changed, *field, value);
+  6   if (error != SettingError::None) return error;
+  7   if (!isConsistent(changed)) return SettingError::WrongValue;
+  8   while (!changed.server_url.empty() && changed.server_url.back() == '/') changed.server_url.pop_back();
+  9   settings = changed;
+ 10   return SettingError::None;
+ 11 }
+
+
+4.4 UML-діаграма діяльності IoT-клієнта
+
+Головний цикл роботи пристрою показано на рисунку 4.3. Кожен крок триває частки секунди, за винятком обміну із сервером, час очікування якого обмежено.
+
+Рисунок 4.3 – Діаграма діяльності: головний цикл IoT-клієнта
+
+Прийняття рішень в автономному режимі та навчання за результатами поливу показано на рисунку 4.4.
+
+Рисунок 4.4 – Діаграма діяльності: автономний полив
+
+
+4.5 Програмна реалізація бізнес-логіки та функцій налаштування
+
+Програмний код поділено на такі частини:
+а) lib/bedwise_core – логіка: оброблення сигналів, розрахунок доз, правила безпеки, автомат поливу, автономний режим, черги, протокол обміну, налаштування;
+б) src – апаратна частина: АЦП, реле та кнопки (Esp32Board), файлова система LittleFS (FlashFiles), Wi-Fi, HTTPS і NTP (Network), вебсторінка налаштування (SetupPortal);
+в) test – автоматизовані тести з імітацією годинника, датчиків, флешпам'яті та сервера;
+г) simulator – програма для комп'ютера, у якій логіка контролера працює з моделлю городу та справжнім сервером;
+д) diagram.json, wokwi.toml і merge_flash_image.py – схема пристрою для симулятора Wokwi та складання повного образу флешпам'яті з таблицею розділів, без якої симулятор не знаходить розділ LittleFS.
+Обмін даними побудовано на чотирьох операціях сервера: отримання налаштувань, передавання вимірювань, отримання команд і підтвердження їх виконання. Окремою операцією передаються звіти про автономний полив. За один сеанс надсилається не більше ніж 300 вимірювань, щоб накопичена черга не затримувала роботу пристрою. Якщо сервер остаточно відхилив запис, його вилучають із черги, а в разі тимчасової помилки передавання повторюють.
+Насос вмикається разом з окремим таймером, який вимкне його навіть тоді, коли головна програма зайнята обміном даними. З тієї самої причини тривалість натискання кнопки «Налаштування» вимірюється в обробнику переривання: утримання розпізнається правильно, навіть якщо в цей час триває обмін із сервером. Цю частину програми наведено в лістингу 4.5.
+
+Лістинг 4.5 – Увімкнення насоса з апаратним обмеженням часу
+  1 // The pump is switched off before the valve closes, so that it does not work against a closed pipe.
+  2 void IRAM_ATTR switchEverythingOff() {
+  3   digitalWrite(pins::kPump, LOW);
+  4   for (const uint8_t valve : pins::kValves) digitalWrite(valve, LOW);
+  5 }
+  6
+  7 // The button acts directly on the relay and does not depend on the state of the main program.
+  8 void IRAM_ATTR onStopButton() {
+  9   switchEverythingOff();
+ 10   is_stop_requested = true;
+ 11 }
+ 12
+ 13 void Esp32Board::startPump(int zone, uint32_t limit_ms) {
+ 14   if (is_stop_requested) return;
+ 15   esp_timer_stop(pump_timer_);
+ 16   if (esp_timer_start_once(pump_timer_, limit_ms * 1000ULL) != ESP_OK) return;
+ 17   digitalWrite(pins::kValves[zone], HIGH);
+ 18   digitalWrite(pins::kPump, HIGH);
+ 19 }
+
+Повідомлення пристрою, описи параметрів і вебсторінку подано українською та англійською мовами. Фрагменти реалізації бізнес-логіки наведено в додатку А, функцій налаштування – у додатку Б.
+Програма займає 53 % відведеного розділу флешпам'яті та 15 % статичної оперативної пам'яті ESP32.
+
+4.6 Перевірка роботи IoT-клієнта
+
+Розроблено 42 автоматизовані тести, усі вони завершуються успішно. Тести перевіряють математичні методи на прикладах із відомою відповіддю, чергу після перезапуску та пошкодження даних, а також роботу всього контролера за керованого часу.
+Взаємодію із сервером перевірено в симуляторі контролера, з'єднаному з працездатною серверною частиною з попередньої лабораторної роботи. Для скорочення перевірки час переходу в автономний режим і час вбирання води зменшено до однієї хвилини. Результати наведено в таблиці 4.2.
+
+Таблиця 4.2 – Результати перевірки IoT-клієнта
+Дія | Отриманий результат
+Бізнес-логіка
+Запуск із неправильним ключем | сервер відхилив ключ, стан пристрою – «несправність»
+Запуск із правильним ключем | отримано налаштування чотирьох зон, передано показники шести каналів
+Команда поливу об'ємом 1 л | насос працював 10 с, сервер отримав звіт про 1,00 л
+Команда для зволоженої грядки | пристрій відмовив, сервер отримав причину bed_is_wet
+Аварійна зупинка через 3 с після початку поливу | насос вимкнено, сервер отримав фактичний об'єм 0,31 л
+Розрив зв'язку | вимірювання накопичуються в черзі, через хвилину ввімкнено автономний режим
+Автономний полив сухої зони | подано пробну дозу 2 л двома імпульсами по 10 с
+Навчання після поливу | вологість зросла на 2,2 %, визначено відгук ґрунту 0,900 л/%
+Відновлення зв'язку | передано 96 вимірювань і звіти про автономний полив
+Функції налаштування
+Зміна інтервалів і параметрів автономного режиму | нові значення діють без перезапуску
+Неприпустимі значення параметрів | відхилено з поясненням, попередні значення збережено
+Калібрування датчика вологості та насоса | показники перераховано у шкалу сервера, витрату насоса обчислено за набраним об'ємом
+Заводське скидання | налаштування, ключ і дані стерто
+
+Навчання підтверджено обчисленням: у моделі городу для третьої зони закладено відгук 0,9 л/%, і пристрій визначив саме це значення. За формулою (4.7) наступна доза дорівнює 0,900 · (80 − 32,1) = 43,1 л, що збігається з розрахунком пристрою.
+Прошивку для мікроконтролера додатково перевірено в симуляторі Wokwi за схемою з чотирма датчиками вологості, датчиком рівня, фоторезистором, реле, кнопками та світлодіодом. Показники датчиків задавалися регуляторами схеми, параметри змінювалися через послідовний порт і вебсторінку, а обмін даними відбувався з тією самою серверною частиною. У симуляторі повторено основні дії з таблиці 4.2: налаштування, калібрування, полив за командою, відмови за правилами безпеки, аварійну зупинку, автономний полив і відновлення зв'язку; цю перевірку записано на відео.
+Посилання на відеозапис перевірки та програмний код наведено в додатку В.
+
+4.7 Висновки
+
+У ході виконання лабораторної роботи розроблено IoT-клієнт програмної системи «BedWise» на базі мікроконтролера ESP32. Його бізнес-логіка виконує математичне оброблення даних предметної області: медіанне фільтрування та згладжування сигналів, калібрування датчиків, розрахунок імпульсного поливу, розподіл обмеженого запасу води та визначення відгуку ґрунту за результатами попередніх поливів.
+Функції налаштування дають змогу під'єднати пристрій до мережі та сервера, відкалібрувати датчики й насос і змінити параметри роботи без перепрограмування. Пристрій зберігає працездатність без зв'язку: поливає за останніми отриманими межами вологості та накопичує вимірювання щонайменше за сім діб.
+Відокремлення логіки від обладнання дало змогу перевірити її автоматизованими тестами та в поєднанні із серверною частиною. Розроблений клієнт готовий до розгортання разом з іншими складовими системи в наступній лабораторній роботі.
+
+
+ДОДАТОК А
+Програмний код бізнес-логіки
+
+
+А.1 Медіана та експоненційне згладжування (lib/bedwise_core/src/signal_filter.cpp)
+
+  1 float median(std::vector<float> samples) {
+  2   const size_t middle = samples.size() / 2;
+  3   std::nth_element(samples.begin(), samples.begin() + middle, samples.end());
+  4   const float upper = samples[middle];
+  5   if (samples.size() % 2 == 1) return upper;
+  6   const float lower = *std::max_element(samples.begin(), samples.begin() + middle);
+  7   return (lower + upper) / 2;
+  8 }
+  9
+ 10 float ExponentialFilter::update(float value, float alpha) {
+ 11   smoothed_ = smoothed_ ? alpha * value + (1 - alpha) * *smoothed_ : value;
+ 12   return *smoothed_;
+ 13 }
+
+
+А.2 Перетворення сигналів датчиків (lib/bedwise_core/src/conversion.cpp)
+
+  1 float moisturePercent(float raw, const SoilCalibration& calibration) {
+  2   const float percent = (calibration.dry - raw) / (calibration.dry - calibration.wet) * 100.0F;
+  3   return std::clamp(percent, 0.0F, 100.0F);
+  4 }
+  5
+  6 bool isPlausible(float raw, float first_point, float second_point) {
+  7   const auto [low, high] = std::minmax(first_point, second_point);
+  8   const float margin = (high - low) * kPlausibleMargin;
+  9   return raw >= low - margin && raw <= high + margin;
+ 10 }
+ 11
+ 12 float tankVolume(float raw, const TankCalibration& calibration) {
+ 13   const float share = (raw - calibration.empty_raw) / (calibration.full_raw - calibration.empty_raw);
+ 14   return std::clamp(share, 0.0F, 1.0F) * calibration.capacity_l;
+ 15 }
+ 16
+ 17 float illuminance(float raw) {
+ 18   // The extreme values would give an infinite or zero resistance.
+ 19   const float ratio = std::clamp(raw, 1.0F, kAdcMax - 1) / kAdcMax;
+ 20   const float resistance_kohm = kFixedResistorKohm * ratio / (1 - ratio);
+ 21   return kReferenceLux * std::pow(kResistanceAt10LuxKohm / resistance_kohm, 1 / kGamma);
+ 22 }
+
+
+А.3 Розрахунок імпульсів насоса (lib/bedwise_core/src/dosing.cpp)
+
+  1 PulsePlan makePulsePlan(float volume_l, float flow_lpm, int count, int pause_s, int max_pulse_s) {
+  2   const float total_s = pumpSeconds(volume_l, flow_lpm);
+  3   // The small correction protects from an extra pulse because of a rounding error.
+  4   const int min_count = static_cast<int>(std::ceil(total_s / max_pulse_s - 1e-4F));
+  5   PulsePlan plan;
+  6   plan.count = std::max({count, min_count, 1});
+  7   plan.pulse_ms = static_cast<uint32_t>(std::lround(total_s * kMsPerSecond / plan.count));
+  8   if (plan.count > 1) plan.pause_ms = (pause_s > 0 ? pause_s : kDefaultPauseS) * kMsPerSecond;
+  9   return plan;
+ 10 }
+
+
+А.4 Правила безпеки (lib/bedwise_core/src/safety.cpp)
+
+  1 Refusal checkSafety(const SafetyInput& input) {
+  2   if (input.emergency_stop) return Refusal::EmergencyStop;
+  3   if (input.volume_l > input.max_single_volume_l + kToleranceL) return Refusal::VolumeTooBig;
+  4   if (input.moisture && input.moisture_max && *input.moisture >= *input.moisture_max)
+  5     return Refusal::BedIsWet;
+  6   if (input.has_tank_sensor) {
+  7     if (!input.tank_l) return Refusal::TankUnknown;
+  8     if (*input.tank_l - input.volume_l < input.reserve_l - kToleranceL) return Refusal::TankLow;
+  9   }
+ 10   if (input.volume_l > input.daily_remainder_l + kToleranceL) return Refusal::DailyLimit;
+ 11   return Refusal::None;
+ 12 }
+
+
+А.5 Автономний полив (lib/bedwise_core/src/autonomy.cpp)
+
+  1 std::vector<WateringTask> AutonomousPlanner::plan(const SensorUnit& sensors, float available_l) const {
+  2   std::vector<WateringTask> tasks;
+  3   float total_need = 0;
+  4   float total_deficit = 0;
+  5   for (int zone = 0; zone < kMaxZones; ++zone) {
+  6     if (!isDry(zone, sensors)) continue;
+  7     WateringTask task;
+  8     task.bed_id = garden_.zones[zone].bed_id;
+  9     task.zone = zone;
+ 10     task.pulse_count = kMinPulses;
+ 11     task.pause_s = settings_.pause_s;
+ 12     const SoilResponse response(memory_[zone].liters_per_percent);
+ 13     task.volume_l =
+ 14         std::min(response.dose(deficit(zone, sensors), settings_.trial_dose_l), settings_.max_single_l);
+ 15     total_need += task.volume_l;
+ 16     total_deficit += deficit(zone, sensors);
+ 17     tasks.push_back(task);
+ 18   }
+ 19   for (WateringTask& task : tasks) {
+ 20     task.volume_l =
+ 21         shareOfWater(task.volume_l, total_need, deficit(task.zone, sensors), total_deficit, available_l);
+ 22   }
+ 23   const auto is_tiny = [](const WateringTask& task) { return task.volume_l < kMinDoseL; };
+ 24   tasks.erase(std::remove_if(tasks.begin(), tasks.end(), is_tiny), tasks.end());
+ 25   return tasks;
+ 26 }
+ 27
+ 28 std::optional<AutonomousPlanner::SoakResult> AutonomousPlanner::checkSoaking(SensorUnit& sensors,
+ 29         uint32_t now_ms) {
+ 30   const uint32_t soak_ms = settings_.soak_min * kMsPerMinute;
+ 31   const auto ready =
+ 32       std::find_if(soaking_.begin(), soaking_.end(), [now_ms, soak_ms](const Soaking& soaking) {
+ 33         return soaking.is_active && now_ms - soaking.start_ms >= soak_ms;
+ 34       });
+ 35   if (ready == soaking_.end()) return std::nullopt;
+ 36   ready->is_active = false;
+ 37   const int zone = static_cast<int>(ready - soaking_.begin());
+ 38   sensors.resetFilter(zone);
+ 39   const std::optional<float> moisture = sensors.readMoisture(zone);
+ 40   const bool is_conclusive = ready->volume_l >= settings_.trial_dose_l * kConclusiveShare;
+ 41   if (!moisture || !ready->moisture_before || !is_conclusive) return std::nullopt;
+ 42
+ 43   SoakResult result{zone, *moisture - *ready->moisture_before, false, false};
+ 44   SoilResponse response(memory_[zone].liters_per_percent);
+ 45   result.is_effective = response.learn(ready->volume_l, result.moisture_gain);
+ 46   memory_[zone].liters_per_percent = response.litersPerPercent();
+ 47   memory_[zone].failures = result.is_effective ? 0 : memory_[zone].failures + 1;
+ 48   result.is_suspended = isSuspended(zone);
+ 49   save();
+ 50   return result;
+ 51 }
+
+
+А.6 Головний цикл та обмін даними (lib/bedwise_core/src/controller.cpp)
+
+  1 void Controller::tick() {
+  2   updateBudget();
+  3   updateWatering();
+  4   if (isDue(next_measurement_ms_, clock_.millis())) measure();
+  5   if (isDue(next_sync_ms_, clock_.millis())) synchronize();
+  6   updateAutonomousMode();
+  7   planAutonomousWatering();
+  8   startNextTask();
+  9   board_.showState(state());
+ 10 }
+ 11
+ 12 void Controller::startNextTask() {
+ 13   if (tasks_.empty() || watering_.isActive()) return;
+ 14   WateringTask task = tasks_.front();
+ 15   tasks_.pop_front();
+ 16   const int zone = garden_.findZone(task.bed_id);
+ 17   if (zone < 0 || zone >= settings_.zones) {
+ 18     refuse(task, Refusal::UnknownBed);
+ 19     return;
+ 20   }
+ 21   task.zone = zone;
+ 22   moisture_before_ = sensors_.readMoisture(zone);
+ 23   const Refusal refusal = checkTask(task, moisture_before_);
+ 24   if (refusal != Refusal::None) {
+ 25     refuse(task, refusal);
+ 26     return;
+ 27   }
+ 28   if (task.command_id > 0) {
+ 29     log(Text::CommandReceived, task.command_id, zone + 1, task.volume_l);
+ 30   } else {
+ 31     log(Text::AutonomousDose, zone + 1, task.volume_l);
+ 32   }
+ 33   watering_.start(task, flowRate(), settings_.max_pulse_s);
+ 34   log(Text::PulseStarted, zone + 1, 1, watering_.sequence().pulseCount(),
+ 35       watering_.sequence().pulseMs() / 1000.0);
+ 36 }
+ 37
+ 38 bool Controller::sendMeasurements() {
+ 39   for (int batch = 0; batch < kBatchesPerSession && !measurements_.empty(); ++batch) {
+ 40     size_t taken = 0;
+ 41     const std::vector<Measurement> records = measurements_.peek(kMeasurementBatch, taken);
+ 42     if (!records.empty() && !isDelivered(server_.sendMeasurements(records))) return false;
+ 43     measurements_.pop(taken);
+ 44   }
+ 45   return true;
+ 46 }
+
+
+ДОДАТОК Б
+Програмний код функцій налаштування
+
+
+Б.1 Калібрування датчиків і насоса (lib/bedwise_core/src/setup_console.cpp)
+
+  1 void SetupConsole::saveCalibration(const std::string& key, int channel) {
+  2   const float raw = controller_.sensors().readRaw(channel);
+  3   Settings changed = controller_.settings();
+  4   const SettingError error = changeSetting(changed, key, format("%.0f", raw));
+  5   if (error != SettingError::None) {
+  6     console_.print(describeError(error, key, changed.languageCode()));
+  7     return;
+  8   }
+  9   controller_.applySettings(changed);
+ 10   controller_.log(Text::Calibrated, key.c_str(), raw);
+ 11   controller_.requestMeasurement();
+ 12 }
+ 13
+ 14 void SetupConsole::calibratePump(const std::vector<std::string>& words) {
+ 15   if (words[1] == "run") {
+ 16     const int seconds = std::atoi(words[2].c_str());
+ 17     if (controller_.runPump(seconds)) {
+ 18       controller_.log(Text::PumpRunning, seconds);
+ 19     } else {
+ 20       controller_.log(Text::PumpBusy);
+ 21     }
+ 22   } else if (controller_.calibratePump(std::strtof(words[1].c_str(), nullptr))) {
+ 23     controller_.log(Text::PumpCalibrated, controller_.settings().flow_lpm);
+ 24   } else {
+ 25     controller_.log(Text::WrongValue);
+ 26   }
+ 27 }
+
+
+Б.2 Застосування нових налаштувань (lib/bedwise_core/src/controller.cpp)
+
+  1 void Controller::applySettings(const Settings& settings) {
+  2   const bool is_server_changed =
+  3       settings.server_url != settings_.server_url || settings.device_key != settings_.device_key;
+  4   for (int zone = 0; zone < kMaxZones; ++zone) {
+  5     // Values on the old and the new scale must not be averaged.
+  6     if (settings.soil[zone] != settings_.soil[zone]) sensors_.resetFilter(zone);
+  7   }
+  8   settings_ = settings;
+  9   saveSettings(files_, settings_);
+ 10   is_settings_changed_ = true;
+ 11   if (is_server_changed) requestSync();
+ 12   // A shorter interval takes effect at once, not after the end of the previous one.
+ 13   const uint32_t now_ms = clock_.millis();
+ 14   next_measurement_ms_ = earlier(next_measurement_ms_, now_ms + measureIntervalMs());
+ 15   next_sync_ms_ = earlier(next_sync_ms_, now_ms + settings_.sync_s * kMsPerSecond);
+ 16 }
+ 17
+ 18 bool Controller::calibratePump(float volume_l) {
+ 19   const uint32_t pump_ms = watering_.lastPumpMs();
+ 20   if (watering_.isActive() || pump_ms == 0 || volume_l <= 0) return false;
+ 21   Settings changed = settings_;
+ 22   const float flow_lpm = volume_l / (static_cast<float>(pump_ms) / kMsPerMinute);
+ 23   if (changeSetting(changed, "flow_lpm", format("%.3f", flow_lpm)) != SettingError::None) return false;
+ 24   applySettings(changed);
+ 25   return true;
+ 26 }
+
+
+Б.3 Вебсторінка налаштування (src/setup_portal.cpp)
+
+  1 void SetupPortal::start() {
+  2   if (is_active_) return;
+  3   is_active_ = true;
+  4   last_activity_ms_ = millis();
+  5   controller_.setSetupMode(true);
+  6   if (WiFi.status() == WL_CONNECTED) {
+  7     // The network works, so the page is available at the address of the device in it.
+  8     console_.print(format("http://%s", WiFi.localIP().toString().c_str()));
+  9   } else {
+ 10     WiFi.mode(WIFI_AP_STA);
+ 11     const std::string password = accessPointPassword();
+ 12     WiFi.softAP(kAccessPointName, password.c_str());
+ 13     console_.print(format("Wi-Fi: %s / %s, http://%s", kAccessPointName, password.c_str(),
+ 14         WiFi.softAPIP().toString().c_str()));
+ 15   }
+ 16   server_.begin();
+ 17 }
+ 18
+ 19 void SetupPortal::saveSettingsFromForm() {
+ 20   FormValues form;
+ 21   for (int index = 0; index < server_.args(); ++index) {
+ 22     form[server_.argName(index).c_str()] = server_.arg(index).c_str();
+ 23   }
+ 24   Settings changed = controller_.settings();
+ 25   const std::string errors = applyForm(changed, form);
+ 26   if (errors.empty()) controller_.applySettings(changed);
+ 27   showPage(errors.empty() ? translate(Text::Saved, changed.languageCode()) : errors);
+ 28 }
+
+
+ДОДАТОК В
+Посилання
+
+
+В.1 Посилання на відео YouTube
+
+https://youtu.be/FKGaYfChQiA
+
+В.2 Посилання на GitHub репозиторій
+
+https://github.com/NureZozuliaDanylo/ark-pzpi-24-1-zozulia-danylo/tree/main/Lab4

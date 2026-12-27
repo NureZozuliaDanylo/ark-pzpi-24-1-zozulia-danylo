@@ -22,6 +22,7 @@ class AutonomousPlanner {
   struct SoakResult {
     int zone;
     float moisture_gain;
+    bool is_effective;  // the moisture rose, the soil response is refined
     bool is_suspended;
   };
 

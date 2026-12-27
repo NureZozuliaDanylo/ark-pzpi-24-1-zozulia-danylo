@@ -202,7 +202,9 @@ static void test_zone_is_suspended_without_effect() {
   device.run(2);
   device.server.is_online = false;
   device.run(4 * 3600);
+  TEST_ASSERT_TRUE(device.console.contains("Zone 2: the moisture did not rise after watering"));
   TEST_ASSERT_TRUE(device.console.contains("Zone 2: the moisture does not rise"));
+  TEST_ASSERT_FALSE(device.console.contains("soil response"));  // no coefficient is learned from a failure
   const size_t pulses = device.board.pump_limits.size();
   TEST_ASSERT_EQUAL(4, pulses);  // two waterings of two pulses
   device.run(4 * 3600);

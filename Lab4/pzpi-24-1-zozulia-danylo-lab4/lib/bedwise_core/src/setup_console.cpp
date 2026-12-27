@@ -117,7 +117,7 @@ void SetupConsole::saveCalibration(const std::string& key, int channel) {
     return;
   }
   controller_.applySettings(changed);
-  controller_.log(Text::Calibrated, channel, raw);
+  controller_.log(Text::Calibrated, key.c_str(), raw);
   controller_.requestMeasurement();
 }
 

@@ -37,6 +37,8 @@ enum class Text : uint8_t {
   // Events of the device.
   Started,
   Measured,
+  UnitLiters,
+  UnitLux,
   ConfigReceived,
   Synchronized,
   ServerUnavailable,
@@ -51,6 +53,7 @@ enum class Text : uint8_t {
   WateringInterrupted,
   InterruptedByRestart,
   ResponseLearned,
+  NoMoistureGain,
   ZoneSuspended,
   ZoneResumed,
   SensorFault,

@@ -78,11 +78,11 @@ std::optional<AutonomousPlanner::SoakResult> AutonomousPlanner::checkSoaking(Sen
   const bool is_conclusive = ready->volume_l >= settings_.trial_dose_l * kConclusiveShare;
   if (!moisture || !ready->moisture_before || !is_conclusive) return std::nullopt;
 
-  SoakResult result{zone, *moisture - *ready->moisture_before, false};
+  SoakResult result{zone, *moisture - *ready->moisture_before, false, false};
   SoilResponse response(memory_[zone].liters_per_percent);
-  const bool is_effective = response.learn(ready->volume_l, result.moisture_gain);
+  result.is_effective = response.learn(ready->volume_l, result.moisture_gain);
   memory_[zone].liters_per_percent = response.litersPerPercent();
-  memory_[zone].failures = is_effective ? 0 : memory_[zone].failures + 1;
+  memory_[zone].failures = result.is_effective ? 0 : memory_[zone].failures + 1;
   result.is_suspended = isSuspended(zone);
   save();
   return result;

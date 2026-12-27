@@ -215,6 +215,8 @@ void Controller::updateWatering() {
   if (!result) return;
   if (result->is_suspended) {
     log(Text::ZoneSuspended, result->zone + 1);
+  } else if (!result->is_effective) {
+    log(Text::NoMoistureGain, result->zone + 1);
   } else {
     log(Text::ResponseLearned, result->zone + 1, result->moisture_gain,
         planner_.litersPerPercent(result->zone));
@@ -346,7 +348,8 @@ void Controller::measure() {
         summary += format(" %d: %.1f %%;", channel + 1, *moisture);
       }
     } else {
-      summary += format(" %.1f %s;", measurement.value, channel == kTankChannel ? "l" : "lx");
+      const Text unit = channel == kTankChannel ? Text::UnitLiters : Text::UnitLux;
+      summary += format(" %.1f %s;", measurement.value, translate(unit, settings_.languageCode()));
     }
   }
   log(Text::Measured, summary.c_str());
