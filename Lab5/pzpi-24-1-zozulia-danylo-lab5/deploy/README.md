@@ -14,14 +14,14 @@
 
 Render → New → Postgres:
 
-| Поле | Значення |
-|---|---|
-| Name | `bedwise-db` |
-| Database | `bedwise` |
-| User | `bedwise` |
-| Region | Frankfurt (EU Central) |
+| Поле           | Значення                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| Name               | `bedwise-db`                                                                                    |
+| Database           | `bedwise`                                                                                       |
+| User               | `bedwise`                                                                                       |
+| Region             | Frankfurt (EU Central)                                                                            |
 | PostgreSQL Version | **16** – збігається з версією `pg_dump` в образі сервера |
-| Plan | Free |
+| Plan               | Free                                                                                              |
 
 Після створення скопіювати `Internal Database URL` (для сервера) та `External Database URL`
 (для початкового заповнення з комп'ютера).
@@ -31,28 +31,28 @@ Render → New → Postgres:
 Render → New → Web Service → Public Git Repository:
 `https://github.com/NureZozuliaDanylo/ark-pzpi-24-1-zozulia-danylo`
 
-| Поле | Значення |
-|---|---|
-| Name | `bedwise-zozulia` (адреса `https://bedwise-zozulia.onrender.com`) |
-| Language | Docker |
-| Branch | `main` |
-| Region | той самий, що в бази даних |
-| Root Directory | `Lab5/pzpi-24-1-zozulia-danylo-lab5/server` |
-| Dockerfile Path | `./Dockerfile` |
-| Instance Type | Free |
-| Health Check Path | `/health` |
+| Поле          | Значення                                                            |
+| ----------------- | --------------------------------------------------------------------------- |
+| Name              | `bedwise`; Render додає до адреси суфікс: `https://bedwise-bzvj.onrender.com` |
+| Language          | Docker                                                                      |
+| Branch            | `main`                                                                    |
+| Region            | той самий, що в бази даних                              |
+| Root Directory    | `Lab5/pzpi-24-1-zozulia-danylo-lab5/server`                               |
+| Dockerfile Path   | `./Dockerfile`                                                            |
+| Instance Type     | Free                                                                        |
+| Health Check Path | `/health`                                                                 |
 
 Змінні середовища:
 
-| Змінна | Значення |
-|---|---|
-| `BEDWISE_DATABASE_URL` | `Internal Database URL` бази даних (`postgresql://…` сервер перетворює сам) |
-| `BEDWISE_JWT_SECRET` | кнопка Generate – випадковий рядок |
-| `BEDWISE_SCHEDULER_ENABLED` | `true` |
+| Змінна                  | Значення                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `BEDWISE_DATABASE_URL`      | `Internal Database URL` бази даних (`postgresql://…` сервер перетворює сам) |
+| `BEDWISE_JWT_SECRET`        | кнопка Generate – випадковий рядок                                                     |
+| `BEDWISE_SCHEDULER_ENABLED` | `true`                                                                                                     |
 
 Під час запуску контейнер застосовує міграції Alembic (`alembic upgrade head`), потім стартує
-uvicorn на порту зі змінної `PORT`. Перевірка: `https://bedwise-zozulia.onrender.com/health`
-повертає `{"status":"ok"}`, специфікація API – `https://bedwise-zozulia.onrender.com/docs`.
+uvicorn на порту зі змінної `PORT`. Перевірка: `https://bedwise-bzvj.onrender.com/health`
+повертає `{"status":"ok"}`, специфікація API – `https://bedwise-bzvj.onrender.com/docs`.
 
 ## 3. Початкові дані та адміністратор
 
@@ -62,7 +62,7 @@ uvicorn на порту зі змінної `PORT`. Перевірка: `https:/
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python -m scripts.demo setup --url https://bedwise-zozulia.onrender.com
+python -m scripts.demo setup --url https://bedwise-bzvj.onrender.com
 $env:BEDWISE_DATABASE_URL = "<External Database URL>"
 python -m scripts.make_admin danylo@example.com
 ```
@@ -73,17 +73,27 @@ python -m scripts.make_admin danylo@example.com
 
 ## 4. IoT-клієнт
 
+Реальна плата під'єднується до сервера напряму за адресою `https://bedwise-bzvj.onrender.com`;
+адресу сервера, мережу Wi-Fi і ключ задають через вебсторінку налаштування або послідовний порт.
+
+У симуляторі Wokwi мікроконтролер виконує операції над еліптичними кривими в десятки разів
+повільніше за справжній (одне множення точки P-256 – близько 1,8 с часу симуляції), тому
+рукопожаття TLS не завершується до того, як сервер розриває з'єднання. Через це симульований пристрій
+надсилає запити свого API на цей комп'ютер за HTTP, а шлюз `deploy/wokwi_gateway.py` передає їх
+серверу за HTTPS. Шлюз пропускає лише запити `/api/v1/iot/` і приймає з'єднання тільки від
+програм цього комп'ютера.
+
 ```
+python deploy/wokwi_gateway.py
 cd iot
 pio run -e wokwi
 ```
 
 Прошивка для Wokwi під'єднується до мережі `Wokwi-GUEST` і до адреси
-`https://bedwise-zozulia.onrender.com` (`BEDWISE_SERVER_URL` у `platformio.ini`). Після запуску
-симулятора залишається ввести ключ пристрою: `set device_key <ключ>`. Для реальної плати адресу
-сервера, мережу Wi-Fi і ключ задають через вебсторінку налаштування або послідовний порт.
+`http://host.wokwi.internal:8090` (`BEDWISE_SERVER_URL` у `platformio.ini`). Після запуску
+симулятора залишається ввести ключ пристрою: `set device_key <ключ>`.
 
-Сертифікат сервера пристрій перевіряє за кореневими сертифікатами з `iot/src/root_certificate.h`:
+Сертифікат сервера реальна плата перевіряє за кореневими сертифікатами з `iot/src/root_certificate.h`:
 ISRG Root X1 (Let's Encrypt) і GlobalSign Root CA (ланцюжок Google Trust Services, яким
 користується Render).
 

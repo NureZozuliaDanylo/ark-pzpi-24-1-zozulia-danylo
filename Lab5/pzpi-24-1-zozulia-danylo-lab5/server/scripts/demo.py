@@ -2,6 +2,7 @@
 
 Commands (the server must be running):
     python -m scripts.demo setup            create users, a garden, a device and the history of readings
+                                            (existing users are kept, so setup may be repeated)
     python -m scripts.demo work --key KEY   receive watering commands and report that they are done
 
 The history ends now. Three of four beds are dry. The last of them was watered three hours ago, but
@@ -16,6 +17,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -76,9 +78,18 @@ class Api:
         return json.loads(content) if content else None
 
 
+def register(api: Api, user: dict[str, str]) -> None:
+    """Create the account; on a server where it exists already (a repeated setup) keep the old one."""
+    try:
+        api.call("POST", "/auth/register", {**user, "password": PASSWORD, "consent": True})
+    except urllib.error.HTTPError as error:
+        if error.code != HTTPStatus.CONFLICT:
+            raise
+
+
 def setup(api: Api) -> None:
     for user in (OWNER, CARETAKER):
-        api.call("POST", "/auth/register", {**user, "password": PASSWORD, "consent": True})
+        register(api, user)
     token = api.call("POST", "/auth/login", {"email": OWNER["email"], "password": PASSWORD})["access_token"]
     owner = {"Authorization": f"Bearer {token}"}
     garden_id = api.call("POST", "/gardens/import", GARDEN, **owner)["id"]

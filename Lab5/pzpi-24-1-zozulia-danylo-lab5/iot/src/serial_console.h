@@ -18,8 +18,15 @@ class SerialConsole : public Console {
   std::string endCapture();
 
  private:
+  // Terminals wrap pasted text in control sequences (ESC [ 200 ~ ... ESC [ 201 ~); they and other
+  // control characters are skipped.
+  enum class Escape { None, Started, Sequence };
+  bool isTerminalControl(char symbol);
+  void eraseLastSymbol();
+
   std::string input_;
   std::optional<std::string> captured_;
+  Escape escape_ = Escape::None;
 };
 
 }  // namespace bedwise
